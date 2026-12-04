@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FO4GrassLODGen @@VERSION@@</title><link rel="icon" href="data:,">
+<style>
+@@STYLE@@
+</style>
+</head>
+<body><div class="help-window" id="helpWindow" role="status" aria-live="polite" hidden></div><div class="layout">
+<aside class="side" id="previewPanel" aria-label="Texture preview">
+  <div class="side-head" data-help="panel_textures"><span>Texture preview</span><span class="note" id="previewCount"></span></div>
+  <div class="tiles" id="tiles"><div class="side-empty" id="previewEmpty">Generated textures appear here during a build.</div></div>
+</aside>
+
+<main class="wrap">
+<div class="card">
+  <div class="titlebar"><h1>🌿 FO4GrassLODGen 🌿</h1><span class="version">@@VERSION@@</span></div>
+  <div class="grid" data-help="generate_gid"><label for="generate_gid">Cache generation</label><div class="toggle"><input id="generate_gid" type="checkbox" onchange="syncGenerateGid()"><span>Generate from load order</span></div></div>
+  <div class="grid" data-help="worldspaces"><label>Worldspaces</label><div class="world-list" id="worldList" role="group" aria-label="Worldspaces"></div><button id="worldDetect" type="button" onclick="detectWorlds()">Detect</button></div>
+  <div class="grid" data-help="quality"><label for="quality">Quality</label><select id="quality">@@QUALITY_OPTIONS@@</select></div>
+  <div class="grid" data-help="base_size"><label for="base_size">Texture size</label><select id="base_size"><option value="16">16</option><option value="32">32</option><option value="64" selected>64</option><option value="128">128</option><option value="256">256</option><option value="512">512</option></select></div>
+  <div class="grid" data-help="skip_generation"><label for="skipInput">Skip generation</label><div class="tagbox" id="tagbox" onclick="$('skipInput').focus()" aria-label="Skip generation keywords"><input class="tag-input" id="skipInput" type="text" autocomplete="off" placeholder="Add keyword…"></div></div>
+  <div class="grid" data-help="lod_density"><label for="lod_density">LOD density</label><div class="range-control"><input id="lod_density" type="range" min="10" max="100" step="1" value="75" oninput="syncVisualControls()"><span class="range-value" id="lod_density_value">75%</span></div></div>
+
+  <details class="advanced">
+    <summary>Advanced</summary>
+    <div class="subhead">Diffuse</div>
+    <div class="grid" data-help="lod_grass_brightness"><label for="lod_grass_brightness">Brightness</label><div class="range-control"><input id="lod_grass_brightness" type="range" min="10" max="160" step="1" value="100" oninput="syncShadingControls()"><span class="range-value" id="lod_grass_brightness_value">100%</span></div></div>
+    <div class="grid" data-help="brightness_reference"><label for="brightness_reference">Brightness reference</label><div class="toggle"><input id="brightness_reference" type="checkbox" data-on="calibrated" data-off="source" onchange="syncVisualControls()"><span>Calibrated colour</span></div></div>
+    <div class="grid" data-help="tint"><label for="tint_r">Colour tint</label><div class="tint-control">
+      <div class="range-control"><span class="tint-ch tint-r">R</span><input id="tint_r" type="range" min="0.5" max="1.5" step="0.01" value="1" aria-label="Red tint" oninput="syncVisualControls()"><span class="range-value" id="tint_r_value">1.00</span></div>
+      <div class="range-control"><span class="tint-ch tint-g">G</span><input id="tint_g" type="range" min="0.5" max="1.5" step="0.01" value="1" aria-label="Green tint" oninput="syncVisualControls()"><span class="range-value" id="tint_g_value">1.00</span></div>
+      <div class="range-control"><span class="tint-ch tint-b">B</span><input id="tint_b" type="range" min="0.5" max="1.5" step="0.01" value="1" aria-label="Blue tint" oninput="syncVisualControls()"><span class="range-value" id="tint_b_value">1.00</span></div>
+    </div></div>
+    <div class="grid" data-help="detail_strength"><label for="detail_strength">Detail strength</label><div class="range-control"><input id="detail_strength" type="range" min="0" max="3" step="0.05" value="0.25" oninput="syncShadingControls()"><span class="range-value" id="detail_strength_value">0.25</span></div></div>
+    <div class="grid" data-help="ambient_occlusion"><label for="ambient_occlusion">Ambient occlusion</label><div class="range-control"><input id="ambient_occlusion" type="range" min="0" max="100" step="1" value="100" oninput="syncVisualControls()"><span class="range-value" id="ambient_occlusion_value">100%</span></div></div>
+    <div class="grid" data-help="base_darkening"><label for="base_darkening">Base darkening</label><div class="range-control"><input id="base_darkening" type="range" min="0" max="60" step="1" value="5" oninput="syncVisualControls()"><span class="range-value" id="base_darkening_value">5%</span></div></div>
+    <div class="grid" id="darkening_height_row" data-help="darkening_height"><label for="darkening_height">Darkening height</label><div class="range-control"><input id="darkening_height" type="range" min="10" max="100" step="1" value="20" oninput="syncVisualControls()"><span class="range-value" id="darkening_height_value">20%</span></div></div>
+    <div class="grid" data-help="middle_darkening"><label for="middle_darkening">Core darkening</label><div class="range-control"><input id="middle_darkening" type="range" min="0" max="60" step="1" value="20" oninput="syncVisualControls()"><span class="range-value" id="middle_darkening_value">20%</span></div></div>
+    <div class="grid" data-help="middle_width" id="middle_width_row"><label for="middle_width">Core width</label><div class="range-control"><input id="middle_width" type="range" min="10" max="100" step="1" value="20" oninput="syncVisualControls()"><span class="range-value" id="middle_width_value">20%</span></div></div>
+    <div class="grid" data-help="terrain_brightness"><label for="terrain_brightness">Terrain shading</label><div class="range-control"><input id="terrain_brightness" type="range" min="0" max="100" step="1" value="0" oninput="syncVisualControls()"><span class="range-value" id="terrain_brightness_value">0%</span></div></div>
+    <div class="grid" data-help="alpha_cutoff"><label for="alpha_cutoff">Alpha cutoff</label><div class="range-control"><input id="alpha_cutoff" type="range" min="64" max="192" step="1" value="128" oninput="syncVisualControls()"><span class="range-value" id="alpha_cutoff_value">128</span></div></div>
+    <div class="grid" data-help="alpha_boost"><label for="alpha_boost">Alpha boost</label><div class="range-control"><input id="alpha_boost" type="range" min="0" max="100" step="1" value="100" oninput="syncVisualControls()"><span class="range-value" id="alpha_boost_value">100%</span></div></div>
+    <div class="subhead">Normal</div>
+    <div class="grid" data-help="normal_bake"><label for="normal_bake">Normal bake</label><select id="normal_bake" onchange="syncVisualControls()"><option value="contour">Contour</option><option value="lean">Lean</option><option value="off" selected>Off</option></select></div>
+    <div class="grid" data-help="contour_tilt" id="contour_tilt_row"><label for="contour_tilt">Contour tilt</label><div class="range-control"><input id="contour_tilt" type="range" min="0" max="85" step="0.1" value="47.2" oninput="syncVisualControls()"><span class="range-value" id="contour_tilt_value">47.2°</span></div></div>
+    <div class="grid" data-help="lean_angle" id="lean_angle_row"><label for="lean_angle">Lean angle</label><div class="range-control"><input id="lean_angle" type="range" min="10" max="45" step="0.5" value="24" oninput="syncVisualControls()"><span class="range-value" id="lean_angle_value">24°</span></div></div>
+    <div class="grid" data-help="up_blend" id="up_blend_row"><label for="up_blend">Up blend</label><div class="range-control"><input id="up_blend" type="range" min="0" max="100" step="1" value="0" oninput="syncVisualControls()"><span class="range-value" id="up_blend_value">0%</span></div></div>
+    <div class="grid" data-help="normal_map"><label for="normal_map">Normal map</label><select id="normal_map" onchange="syncVisualControls()"><option value="off">Off</option><option value="detail" selected>Source detail</option><option value="dome">Dome</option><option value="both">Detail + dome</option></select></div>
+    <div class="grid" data-help="normal_map_strength" id="normal_map_strength_row"><label for="normal_map_strength">Normal map strength</label><div class="range-control"><input id="normal_map_strength" type="range" min="0" max="400" step="5" value="400" oninput="syncVisualControls()"><span class="range-value" id="normal_map_strength_value">400%</span></div></div>
+    <div class="grid" data-help="smooth_distant_normals" id="smooth_distant_normals_row"><label for="smooth_distant_normals">Normal map filtering</label><div class="toggle"><input id="smooth_distant_normals" type="checkbox" data-on="true" data-off="false" checked onchange="syncVisualControls()"><span>Even distant shading</span></div></div>
+    <div class="subhead">Specular</div>
+    <div class="grid" data-help="lod_specular" id="lod_specular_row"><label for="lod_specular">Specular strength</label><div class="range-control"><input id="lod_specular" type="range" min="0" max="100" step="1" value="0" oninput="syncVisualControls()"><span class="range-value" id="lod_specular_value">0%</span></div></div>
+    <div class="grid" data-help="specular_spread" id="specular_spread_row"><label for="specular_spread">Specular coverage</label><div class="range-control"><input id="specular_spread" type="range" min="0" max="100" step="1" value="0" oninput="syncVisualControls()"><span class="range-value" id="specular_spread_value">0%</span></div></div>
+    <div class="grid" data-help="specular_gloss" id="specular_gloss_row"><label for="specular_gloss">Gloss limit</label><div class="range-control"><input id="specular_gloss" type="range" min="0" max="0.7" step="0.01" value="0.12" oninput="syncVisualControls()"><span class="range-value" id="specular_gloss_value">0.12</span></div></div>
+    <div class="grid" data-help="game_gloss" id="game_gloss_row"><label for="game_gloss">Gloss matching</label><div class="toggle"><input id="game_gloss" type="checkbox" data-on="true" data-off="false" checked onchange="syncVisualControls()"><span>Same as the full grass</span></div></div>
+    <div class="subhead">Shader</div>
+    <div class="grid" data-help="backlight"><label for="backlight">Backlight</label><div class="range-control"><input id="backlight" type="range" min="0" max="100" step="1" value="100" oninput="syncVisualControls()"><span class="range-value" id="backlight_value">100%</span></div></div>
+    <div class="grid" data-help="backlight_reference"><label for="backlight_reference">Backlight source</label><div class="toggle"><input id="backlight_reference" type="checkbox" data-on="material" data-off="fixed" onchange="syncVisualControls()"><span>Grass material</span></div></div>
+    <div class="grid" data-help="light_wrap"><label for="light_wrap">Light wrap</label><div class="range-control"><input id="light_wrap" type="range" min="0" max="100" step="1" value="100" oninput="syncVisualControls()"><span class="range-value" id="light_wrap_value">100%</span></div></div>
+    <div class="subhead">Mesh</div>
+    <div class="grid" data-help="adaptive_geometry"><label for="adaptive_geometry">Adaptive geometry</label><div class="toggle"><input id="adaptive_geometry" type="checkbox" checked onchange="syncAdaptiveGeometry()"><span>Tight triangle/quad cards</span></div></div>
+    <div class="grid" data-help="triangle_allowance" id="triangle_allowance_row"><label for="triangle_allowance">Triangle allowance</label><div class="range-control"><input id="triangle_allowance" type="range" min="1" max="2" step="0.01" value="1.45" oninput="syncTriangleAllowance()"><span class="range-value" id="triangle_allowance_value">1.45</span></div></div>
+    <div class="grid" data-help="card_trim"><label for="card_trim">Card trim</label><select id="card_trim" onchange="syncVisualControls()"><option value="off">Off</option><option value="light" selected>Light</option><option value="medium">Medium</option><option value="strong">Strong</option></select></div>
+    <div class="subhead">Culling</div>
+    <div class="grid" data-help="cull_grass"><label for="cull_grass">Grass cache culling</label><select id="cull_grass"><option value="off">Off</option><option value="light">Light</option><option value="medium">Medium</option><option value="strong" selected>Strong</option></select></div>
+    <div class="grid" data-help="area_density" id="area_density_row"><label for="area_density">Area weighting</label><div class="range-control"><input id="area_density" type="range" min="0" max="4" step="0.1" value="2" oninput="syncVisualControls()"><span class="range-value" id="area_density_value">2.0</span></div></div>
+    <div class="grid" data-help="cell_density" id="cell_density_row"><label for="cell_density">Cell weighting</label><div class="range-control"><input id="cell_density" type="range" min="0" max="4" step="0.1" value="2" oninput="syncVisualControls()"><span class="range-value" id="cell_density_value">2.0</span></div></div>
+    <div class="grid" data-help="type_balance" id="type_balance_row"><label for="type_balance">Type balance</label><div class="range-control"><input id="type_balance" type="range" min="0" max="100" step="1" value="0" oninput="syncVisualControls()"><span class="range-value" id="type_balance_value">0%</span></div></div>
+    <div class="grid" data-help="neighbour_weight" id="neighbour_weight_row"><label for="neighbour_weight">Neighbour weight</label><div class="range-control"><input id="neighbour_weight" type="range" min="0" max="50" step="1" value="15" oninput="syncVisualControls()"><span class="range-value" id="neighbour_weight_value">15%</span></div></div>
+    <div class="grid" data-help="footprint_size" id="footprint_size_row"><label for="footprint_size">Footprint size</label><div class="range-control"><input id="footprint_size" type="range" min="50" max="150" step="1" value="100" oninput="syncVisualControls()"><span class="range-value" id="footprint_size_value">100%</span></div></div>
+    <div class="grid" data-help="protect_lone" id="protect_lone_row"><label for="protect_lone">Protect lone grass</label><div class="toggle"><input id="protect_lone" type="checkbox" data-on="true" data-off="false" checked onchange="syncVisualControls()"><span>Never remove a lone card</span></div></div>
+    <div class="grid" data-help="remove_duplicates" id="remove_duplicates_row"><label for="remove_duplicates">Remove duplicates</label><div class="toggle"><input id="remove_duplicates" type="checkbox" data-on="true" data-off="false" checked onchange="syncVisualControls()"><span>Cards on the same spot</span></div></div>
+    <div class="grid" data-help="lod_level"><label for="lod_level">LOD level</label><div class="toggle"><input id="lod_level" type="checkbox" data-on="4+8" data-off="4" onchange="syncVisualControls()"><span>LOD4 and LOD8</span></div></div>
+    <div class="grid" data-help="lod4_density" id="lod4_density_row"><label for="lod4_density">LOD4 density</label><div class="range-control"><input id="lod4_density" type="range" min="10" max="100" step="1" value="75" oninput="syncVisualControls()"><span class="range-value" id="lod4_density_value">75%</span></div></div>
+    <div class="grid" data-help="lod8_density" id="lod8_density_row"><label for="lod8_density">LOD8 density</label><div class="range-control"><input id="lod8_density" type="range" min="10" max="100" step="1" value="25" oninput="syncVisualControls()"><span class="range-value" id="lod8_density_value">25%</span></div></div>
+    <div class="subhead">Render</div>
+    <div class="grid" data-help="use_texconv"><label for="use_texconv">Compression</label><div class="toggle"><input id="use_texconv" type="checkbox"><span>Use texconv.exe</span></div></div>
+    <div class="grid" id="billboard_variants_row" data-help="billboard_variants"><label for="billboard_variants">Billboard variants</label><div class="range-control variants-control"><label class="toggle auto-toggle"><input id="variants_auto" type="checkbox" checked onchange="syncVisualControls()"><span>Auto</span></label><input id="billboard_variants" type="range" min="1" max="8" step="1" value="4" oninput="syncVisualControls()"><span class="range-value" id="billboard_variants_value">4</span></div></div>
+    <div class="grid" data-help="sort_blades" id="sort_blades_row"><label for="sort_blades">Split blades by arm</label><div class="toggle"><input id="sort_blades" type="checkbox" data-on="true" data-off="false" checked onchange="syncVisualControls()"><span>Each arm renders only the blades facing it</span></div></div>
+    <div class="grid" data-help="render_scale"><label for="render_scale">Render scale</label><select id="render_scale" onchange="syncVisualControls()"><option value="full" selected>Full</option><option value="half">Half</option><option value="quarter">Quarter</option></select></div>
+    <div class="subhead">Performance</div>
+    <div class="grid" data-help="build_atlas"><label for="build_atlas">Build atlas</label><div class="toggle"><input id="build_atlas" type="checkbox" checked onchange="syncVisualControls()"><span>One texture for all grass</span></div></div>
+    <div class="grid" data-help="renderer"><label for="renderer">Renderer</label><div class="toggle"><input id="renderer" type="checkbox" data-on="gpu" data-off="cpu" checked><span>On the graphics card</span></div></div>
+    <div class="grid" data-help="workers"><label for="workers">CPU workers</label><input id="workers" value="auto" placeholder="auto or N"></div>
+    <div class="grid" data-help="worker_ram_reserve"><label for="worker_ram_reserve">RAM reserve</label><input id="worker_ram_reserve" type="number" min="0" max="90" step="1" value="20"></div>
+    <div class="grid" data-help="rust"><label for="rust">Rust code</label><select id="rust"><option value="on" selected>On, Python as fallback</option><option value="check">Checked against Python</option><option value="off">Off (Python only)</option></select></div>
+    <div class="grid" data-help="resource_reader"><label for="resource_reader">Game file reader</label><select id="resource_reader"><option value="own" selected>Built-in reader, xEdit as fallback</option><option value="check">xEdit, verified by the built-in reader</option><option value="xedit">xEdit only</option></select></div>
+  </details>
+
+  <details class="advanced">
+    <summary>Directories</summary>
+    <div class="grid" data-help="gids"><label for="gids">Grass cache</label><input id="gids" placeholder="D:\GrassCache\Grass"><button onclick="browse('gids')">Browse</button></div>
+    <div class="grid" data-help="fo4edit"><label for="fo4edit">FO4Edit / xEdit</label><input id="fo4edit" placeholder="C:\Tools\xEdit\FO4Edit64.exe"><button onclick="browse('fo4edit')">Browse</button></div>
+    <div class="grid" data-help="xlodgen"><label for="xlodgen">xLODGen</label><input id="xlodgen" placeholder="C:\Tools\xLODGen\xLODGenx64.exe" onchange="resolveTexconv(false)"><button onclick="browse('xlodgen')">Browse</button></div>
+    <div class="grid" data-help="texconv" id="texconv_row"><label for="texconv">texconv</label><input id="texconv" placeholder="C:\Tools\xLODGen\Edit Scripts\Texconvx64.exe"><button onclick="browse('texconv')">Browse</button></div>
+  </details>
+
+  <div class="actions"><button class="primary" id="startBtn" data-help="start" onclick="startBuild()">Start Full Build</button><button class="danger" id="stopBtn" onclick="stopBuild()" disabled>Stop</button><button onclick="openOutput()" data-help="open_output">Open Output Folder</button><button id="packBtn" onclick="cleanUpAndPack()" data-help="clean_up_pack">Clean up and pack</button></div>
+</div>
+
+<div class="card">
+  <div class="progressOuter"><div class="progressInner" id="bar"></div></div>
+  <div class="statusrow"><span id="statusText">Ready</span><span id="pct">0%</span></div>
+</div>
+
+<div class="card logcard">
+  <div style="font-weight:700;margin-bottom:9px">Build log</div>
+  <pre id="log">Ready.</pre>
+</div>
+</main>
+
+<aside class="side" id="statsPanel" aria-label="Mesh statistics">
+  <div class="side-head" data-help="panel_stats"><span>Mesh statistics</span><span class="note" id="statsCount"></span></div>
+  <div class="nif-head" id="nifHead"><span>#</span><span></span><span>NIF</span><span>Placed</span></div>
+  <div class="stats-list" id="nifList"><div class="side-empty" id="statsEmpty">The grass meshes appear here once the grass cache has been read.</div></div>
+  <div class="totals">
+    <div class="total"><div class="label"><span>Triangles</span></div><div class="value" id="totTriangles">—</div></div>
+    <div class="total"><div class="label"><span>Vertices</span></div><div class="value" id="totVertices">—</div></div>
+    <div class="total"><div class="label"><svg class="ico quad" viewBox="0 0 14 14" aria-hidden="true"><rect x="2" y="2" width="10" height="10" rx="1.5"/></svg><span>Quad meshes</span></div><div class="value" id="totQuads">—</div></div>
+    <div class="total"><div class="label"><svg class="ico triangle" viewBox="0 0 14 14" aria-hidden="true"><polygon points="7,2 12.6,12 1.4,12"/></svg><span>Triangle meshes</span></div><div class="value" id="totTris">—</div></div>
+  </div>
+  <div class="note totals-note" id="totalsNote"></div>
+</aside>
+</div>
+<div class="zoom" id="zoom" aria-hidden="true"></div>
+<div class="viewer" id="viewer" hidden role="dialog" aria-modal="true" aria-labelledby="viewerTitle">
+  <div class="viewer-box">
+    <div class="viewer-head"><div><div class="viewer-title" id="viewerTitle"></div><div class="note" id="viewerMeta"></div></div><button class="viewer-close" id="viewerClose" type="button" aria-label="Close 3D preview" title="Close (Esc)">&times;</button></div>
+    <div class="viewer-body">
+    <div class="viewer-stage" id="viewerStage"><div class="help-window in-viewer" id="viewerHelp" role="status" aria-live="polite" hidden></div><canvas id="viewerCanvas" tabindex="0" aria-label="3D preview, lit as in the game. Drag or use the arrow keys to rotate; mouse wheel or plus and minus to zoom; square brackets change the mip level; V changes the variation."></canvas><div class="mip-inset" id="mipInset" hidden><div class="mip-art" id="mipInsetArt" hidden><img id="mipInsetImg" alt=""></div><div id="mipInsetText"></div></div><div class="cmp-labels" id="cmpLabels" hidden><span id="cmpLabelReal">Real grass</span><span id="cmpLabelLod">LOD</span></div><div class="viewer-msg" id="viewerMsg"></div><div class="viewer-hint" data-help="viewer_view">Drag to rotate · Wheel to zoom · Double-click to reset</div></div>
+    <aside class="viewer-side" id="viewerSide" aria-label="View, lighting and texture look">
+      <div class="seg" id="litViews" role="group" aria-label="View"><button type="button" data-view="tuft" class="on" aria-pressed="true" data-help="lit_view">Preview</button><button type="button" data-view="compare" aria-pressed="false" data-help="lit_view">Compare</button></div>
+      <div class="side-head">Scene</div>
+      <div class="side-row" data-help="lit_weather"><label for="litWeather">Weather</label><select id="litWeather"></select></div>
+      <div class="side-row" data-help="lit_sun_height"><label for="litSunHeight">Sun height</label><input id="litSunHeight" type="range" min="-5" max="70" step="1" value="45"><span class="range-value" id="litSunHeightV">45°</span></div>
+      <div class="side-row" data-help="lit_sun_dir"><label for="litSunDir">Sun direction</label><input id="litSunDir" type="range" min="0" max="360" step="5" value="140"><span class="range-value" id="litSunDirV">140°</span></div>
+      <div class="side-row" data-help="lit_seen"><label for="litSeen">Viewing distance</label><input id="litSeen" type="range" min="0" max="30000" step="500" value="8000"><span class="range-value" id="litSeenV">8,000</span></div>
+      <div class="note" id="litWeatherNote"></div>
+      <div class="side-head">Normal <span class="lit-state" id="litState" data-help="lit_state">As built</span></div>
+      <div class="side-row" data-help="normal_bake"><label for="litBake">Normal bake</label><select id="litBake"><option value="contour">Contour</option><option value="lean">Lean</option><option value="off">Off</option></select></div>
+      <div class="side-row" data-help="contour_tilt" id="litTiltRow"><label for="litTilt">Contour tilt</label><input id="litTilt" type="range" min="0" max="85" step="0.1" value="47.2"><span class="range-value" id="litTiltV">47.2°</span></div>
+      <div class="side-row" data-help="lean_angle" id="litLeanRow"><label for="litLean">Lean angle</label><input id="litLean" type="range" min="10" max="45" step="0.5" value="24"><span class="range-value" id="litLeanV">24°</span></div>
+      <div class="side-row" data-help="up_blend" id="litUpRow"><label for="litUp">Up blend</label><input id="litUp" type="range" min="0" max="100" step="1" value="0"><span class="range-value" id="litUpV">0%</span></div>
+      <div class="side-row" data-help="normal_map"><label for="litMap">Normal map</label><select id="litMap"><option value="off">Off</option><option value="detail">Source detail</option><option value="dome">Dome</option><option value="both">Detail + dome</option></select></div>
+      <div class="side-row" data-help="normal_map_strength" id="litStrengthRow"><label for="litStrength">Normal map strength</label><input id="litStrength" type="range" min="0" max="400" step="5" value="100"><span class="range-value" id="litStrengthV">100%</span></div>
+      <div class="side-row" data-help="smooth_distant_normals" id="litSmoothRow"><label for="litSmooth">Normal map filtering</label><div class="toggle"><input id="litSmooth" type="checkbox" data-on="on" data-off="off"><span>Even distant shading</span></div></div>
+      <div class="side-head">Specular</div>
+      <div class="side-row" data-help="lod_specular" id="litSpecRow"><label for="litSpec">Specular strength</label><input id="litSpec" type="range" min="0" max="100" step="1" value="35"><span class="range-value" id="litSpecV">35%</span></div>
+      <div class="side-row" data-help="specular_spread" id="litSpreadRow"><label for="litSpread">Specular coverage</label><input id="litSpread" type="range" min="0" max="100" step="1" value="0"><span class="range-value" id="litSpreadV">0%</span></div>
+      <div class="side-row" data-help="specular_gloss" id="litGlossRow"><label for="litGloss">Gloss limit</label><input id="litGloss" type="range" min="0" max="0.7" step="0.01" value="0.12"><span class="range-value" id="litGlossV">0.12</span></div>
+      <div class="side-row" data-help="game_gloss" id="litGameGlossRow"><label for="litGameGloss">Gloss matching</label><div class="toggle"><input id="litGameGloss" type="checkbox" data-on="on" data-off="off"><span>Same as the full grass</span></div></div>
+      <div class="side-head">Shader</div>
+      <div class="side-row" data-help="backlight"><label for="litBacklight">Backlight</label><input id="litBacklight" type="range" min="0" max="100" step="1" value="100"><span class="range-value" id="litBacklightV">100%</span></div>
+      <div class="side-row" data-help="backlight_reference" id="litBackRefRow"><label for="litBackRef">Backlight source</label><div class="toggle"><input id="litBackRef" type="checkbox" data-on="material" data-off="fixed"><span>Grass material</span></div></div>
+      <div class="side-row" data-help="light_wrap" id="litWrapRow"><label for="litWrap">Light wrap</label><input id="litWrap" type="range" min="0" max="100" step="1" value="0"><span class="range-value" id="litWrapV">0%</span></div>
+      <div class="note" id="litMaterialNote"></div>
+      <div class="side-head">Diffuse <span class="lit-state" id="texState" data-help="tex_state">As built</span></div>
+      <div class="side-row" data-help="lod_grass_brightness"><label for="litBright">Brightness</label><input id="litBright" type="range" min="10" max="160" step="1" value="110"><span class="range-value" id="litBrightV">110%</span></div>
+      <div class="side-row" data-help="brightness_reference"><label for="litBref">Brightness reference</label><div class="toggle"><input id="litBref" type="checkbox" data-on="calibrated" data-off="source"><span>Calibrated colour</span></div></div>
+      <div class="side-row" data-help="tint"><label for="litTintR">Tint red</label><input id="litTintR" type="range" min="0.5" max="1.5" step="0.01" value="1"><span class="range-value" id="litTintRV">1.00</span></div>
+      <div class="side-row" data-help="tint"><label for="litTintG">Tint green</label><input id="litTintG" type="range" min="0.5" max="1.5" step="0.01" value="1"><span class="range-value" id="litTintGV">1.00</span></div>
+      <div class="side-row" data-help="tint"><label for="litTintB">Tint blue</label><input id="litTintB" type="range" min="0.5" max="1.5" step="0.01" value="1"><span class="range-value" id="litTintBV">1.00</span></div>
+      <div class="side-row" data-help="detail_strength"><label for="litDetail">Detail strength</label><input id="litDetail" type="range" min="0" max="3" step="0.05" value="1"><span class="range-value" id="litDetailV">1.00</span></div>
+      <div class="side-row" data-help="ambient_occlusion" id="litAoRow"><label for="litAo">Ambient occlusion</label><input id="litAo" type="range" min="0" max="100" step="1" value="0"><span class="range-value" id="litAoV">0%</span></div>
+      <div class="side-row" data-help="base_darkening"><label for="litDark">Base darkening</label><input id="litDark" type="range" min="0" max="60" step="1" value="0"><span class="range-value" id="litDarkV">0%</span></div>
+      <div class="side-row" data-help="darkening_height" id="litDarkHRow"><label for="litDarkH">Darkening height</label><input id="litDarkH" type="range" min="10" max="100" step="1" value="40"><span class="range-value" id="litDarkHV">40%</span></div>
+      <div class="side-row" data-help="middle_darkening" id="litMidRow"><label for="litMid">Core darkening</label><input id="litMid" type="range" min="0" max="60" step="1" value="0"><span class="range-value" id="litMidV">0%</span></div>
+      <div class="side-row" data-help="middle_width" id="litMidWRow"><label for="litMidW">Core width</label><input id="litMidW" type="range" min="10" max="100" step="1" value="30"><span class="range-value" id="litMidWV">30%</span></div>
+      <div class="side-row" data-help="terrain_brightness" id="litTerrainRow"><label for="litTerrain">Terrain shading</label><input id="litTerrain" type="range" min="0" max="100" step="1" value="0"><span class="range-value" id="litTerrainV">0%</span></div>
+      <div class="side-row" data-help="alpha_cutoff"><label for="litCutoff">Alpha cutoff</label><input id="litCutoff" type="range" min="64" max="192" step="1" value="128"><span class="range-value" id="litCutoffV">128</span></div>
+      <div class="side-row" data-help="alpha_boost" id="litBoostRow"><label for="litBoost">Alpha boost</label><input id="litBoost" type="range" min="0" max="100" step="1" value="100"><span class="range-value" id="litBoostV">100%</span></div>
+      <div class="note" id="texNote" role="status"></div>
+      <div class="side-buttons"><button type="button" id="litCopy" data-help="lit_copy">Copy to settings</button><button type="button" id="litReset" data-help="lit_reset">Reset</button></div>
+      <div class="note" id="litCopied" role="status"></div>
+      <div class="note" id="litNote"></div>
+      <div class="note lit-about">Lit with the game's own lighting model, without ENB, Community Shaders or ReShade; no wind and no shadow.</div>
+    </aside>
+    </div>
+    <div class="viewer-foot"><div class="viewer-planes" id="viewerPlanes"></div><div class="viewer-opts"><label class="viewer-mip" id="viewerVariantBox" hidden data-help="viewer_variation"><span>Variation</span><select id="viewerVariant"></select></label><label class="viewer-mip" data-help="viewer_mip"><span>Mip level</span><select id="viewerMip"><option value="auto">Auto</option></select></label><label class="toggle" data-help="viewer_sharp"><input id="viewerSharp" type="checkbox">Point filtering</label><label class="toggle" data-help="viewer_edges"><input id="viewerEdges" type="checkbox" checked>Wireframe</label><label class="toggle" data-help="viewer_ground"><input id="viewerGround" type="checkbox" checked>Ground grid <span class="axis-key"><i class="ax-x"></i>X <i class="ax-y"></i>Y</span></label></div></div>
+  </div>
+</div>
+<script>
+@@SCRIPT@@
+</script></body></html>

@@ -1,0 +1,20 @@
+[package]
+name = "fo4grasslod_rust"
+version = "0.1.0"
+edition = "2021"
+description = "FO4GrassLODGen Rust helpers (0.2.9.44: LOD density, plugin reads)"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+miniz_oxide = "0.8"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "unwind"
+strip = true

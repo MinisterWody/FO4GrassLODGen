@@ -1,0 +1,713 @@
+{
+  "generate_gid": {
+    "title": "Cache generation",
+    "tags": [
+      "Game"
+    ],
+    "text": "Instead of reading a grass cache folder, the tool places the grass of every ticked worldspace (and its children) itself from your load order and the [Grass] settings of Fallout4.ini, the way the game does. Takes a few seconds. The result is not byte for byte the game's own cache (the game uses its own random numbers), but it has the same grass in the same areas, in the same amounts.",
+    "default": "off"
+  },
+  "cull_grass": {
+    "title": "Grass cache culling",
+    "tags": [
+      "Game"
+    ],
+    "text": "Removes grass that cannot be seen from the generated grass cache, before any LOD is made. The culled cache ships with the LOD in Output\\Runtime\\Grass, so the full grass loses those blades too. Light removes blades standing inside roads, rocks, rubble and buildings, using No Grass In Objects' test from Skyrim; it adds about 10 seconds. Medium also removes the grass sealed inside buildings that cannot be entered and inside big rocks. Strong also removes grass under cover that sees almost none of the sky: deeper inside covered buildings even with a doorway or windows, in rocks with only a slit open, and under low cover such as a parked vehicle or a deck. Grass under overpasses, trees and porches stays at every level. What was removed, and where, is in Output\\cull_report.json, with the console commands that take you to each place.",
+    "default": "Strong",
+    "off": {
+      "no_generation": "Cache generation is off: the culling runs only on the cache the tool generates."
+    }
+  },
+  "lod_density": {
+    "title": "LOD density",
+    "tags": [
+      "Game",
+      "Needs build"
+    ],
+    "text": "Share of all the grass cards in the worldspace that the LOD keeps. Cards that overlap cards of their own grass go first, the densest areas and cells first; lone grass stays. Only the LOD is thinned: the grass you walk through is unchanged. In a full Commonwealth cache, 75% gives about 14 million LOD triangles instead of 18.7 million. 100% keeps every card. Fine-tuning under Advanced, Culling.",
+    "default": "75%",
+    "off": {
+      "lod8": "LOD level is ticked (LOD4 and LOD8): LOD4 density and LOD8 density, under Advanced, Culling, set the two levels."
+    }
+  },
+  "area_density": {
+    "title": "Area weighting",
+    "tags": [
+      "Game",
+      "Needs build"
+    ],
+    "text": "How much more the grass in densely covered areas loses than the grass in sparse ones, measured over about 512 units around each card (all grass types). 0: cards are ranked by their own neighbours only. Higher values keep small sparse clumps almost whole and take more from the densest areas. 0 to 4.",
+    "default": "2",
+    "off": {
+      "density_full": "LOD density is 100% (with LOD level ticked: LOD4 density and LOD8 density are): every card is kept, nothing is thinned."
+    }
+  },
+  "cell_density": {
+    "title": "Cell weighting",
+    "tags": [
+      "Game",
+      "Needs build"
+    ],
+    "text": "The same over each card's whole game cell (4096 units): dense cells lose more than sparse ones. 0: every cell loses about the same share. 0 to 4.",
+    "default": "2",
+    "off": {
+      "density_full": "LOD density is 100% (with LOD level ticked: LOD4 density and LOD8 density are): every card is kept, nothing is thinned."
+    }
+  },
+  "type_balance": {
+    "title": "Type balance",
+    "tags": [
+      "Game",
+      "Needs build"
+    ],
+    "text": "0%: one ranking for all grass types, so the densest types lose the most, and where types grow together the sparser ones stand out more. Higher values make every type keep at least that share of the LOD density; at 100% every type keeps exactly the LOD density and the mix of types stays as it is.",
+    "default": "0%",
+    "off": {
+      "density_full": "LOD density is 100% (with LOD level ticked: LOD4 density and LOD8 density are): every card is kept, nothing is thinned."
+    }
+  },
+  "neighbour_weight": {
+    "title": "Neighbour weight",
+    "tags": [
+      "Game",
+      "Needs build"
+    ],
+    "text": "How much a card of the same grass nearby (within three footprint radii) counts when it does not overlap, compared with one that does. 0: only overlap counts, so the kept cards may stay in clumps. Higher values space them more evenly. 0 to 50%.",
+    "default": "15%",
+    "off": {
+      "density_full": "LOD density is 100% (with LOD level ticked: LOD4 density and LOD8 density are): every card is kept, nothing is thinned."
+    }
+  },
+  "footprint_size": {
+    "title": "Footprint size",
+    "tags": [
+      "Game",
+      "Needs build"
+    ],
+    "text": "How wide a card counts when overlap is measured. 100% is a quarter of the grass model's width plus depth. Raise it if dense grass still looks crowded, lower it if grass thins out too much. 50 to 150%.",
+    "default": "100%",
+    "off": {
+      "density_full": "LOD density is 100% (with LOD level ticked: LOD4 density and LOD8 density are): every card is kept, nothing is thinned."
+    }
+  },
+  "protect_lone": {
+    "title": "Protect lone grass",
+    "tags": [
+      "Game",
+      "Needs build"
+    ],
+    "text": "Ticked: a card with no card of its grass within three footprint radii in the cache is never removed, so a low LOD density may keep a few more cards than asked. Not ticked: lone cards can go too, the last of all and those in dense areas first.",
+    "default": "on",
+    "off": {
+      "density_full": "LOD density is 100% (with LOD level ticked: LOD4 density and LOD8 density are): every card is kept, nothing is thinned."
+    }
+  },
+  "remove_duplicates": {
+    "title": "Remove duplicates",
+    "tags": [
+      "Game",
+      "Needs build"
+    ],
+    "text": "Before the ranking, removes cards of one grass that stand on the same spot (closer than half a unit). The cache stores positions as half-precision numbers, so about 4% of the blades share a spot with a blade of their own grass, and such a card adds nothing.",
+    "default": "on",
+    "off": {
+      "density_full": "LOD density is 100% (with LOD level ticked: LOD4 density and LOD8 density are): every card is kept, nothing is thinned."
+    }
+  },
+  "lod_level": {
+    "title": "LOD level",
+    "tags": [
+      "Game",
+      "Needs build"
+    ],
+    "text": "Which object LOD levels get grass. Not ticked (LOD4, the default): the nearest level, at LOD density. Ticked (LOD4 and LOD8): the grass also reaches the next level, farther out, with LOD4 density and LOD8 density in place of LOD density. The LOD8 cards are taken from the LOD4 ones, so the cards LOD8 keeps stand where they stood at LOD4. xLODGen must generate object LOD level 8 as well.",
+    "default": "off (LOD4)"
+  },
+  "lod4_density": {
+    "title": "LOD4 density",
+    "tags": [
+      "Game",
+      "Needs build"
+    ],
+    "text": "With LOD level ticked (LOD4 and LOD8): the share of all the grass cards in the worldspace that the LOD4 level keeps, chosen as LOD density chooses them (with the settings above). 100% keeps every card.",
+    "default": "75%",
+    "off": {
+      "lod4_only": "LOD level is not ticked (LOD4): LOD density sets the LOD."
+    }
+  },
+  "lod8_density": {
+    "title": "LOD8 density",
+    "tags": [
+      "Game",
+      "Needs build"
+    ],
+    "text": "With LOD level ticked (LOD4 and LOD8): the share of all the grass cards in the worldspace that the LOD8 level keeps, taken from the cards LOD4 keeps, so it goes no higher than LOD4 density. LOD8 covers a much larger area than LOD4, so even a low share adds many triangles.",
+    "default": "25%",
+    "off": {
+      "lod4_only": "LOD level is not ticked (LOD4): LOD density sets the LOD."
+    }
+  },
+  "worldspaces": {
+    "title": "Worldspaces",
+    "tags": [
+      "Game",
+      "Needs build"
+    ],
+    "text": "The worldspaces that get grass LOD. Each gets its own LOD density, textures (its own atlas), proxies and xLODGen options file; after the build, select them all in xLODGen with Objects LOD and generate. Detect lists the worldspaces of your load order that have land and LOD settings (xLODGen builds no others), mod worldspaces included; before it runs, the game's own three are shown. With Cache generation their child worldspaces (Nuka-World's market and amphitheater, for example) get a grass cache of their own, generated and culled like the parent's, but no LOD: the game shows the parent's there. In the base game those are Goodneighbor (on the Commonwealth's land) and Nuka-World's market and amphitheater.",
+    "default": "Commonwealth"
+  },
+  "quality": {
+    "title": "Quality",
+    "tags": [
+      "Game"
+    ],
+    "text": "How many textures and planes each grass type gets. Low: 1 texture, 1 plane (edge-on from the side). Medium: 1 texture on both arms of an X (a narrow grass shows a squeezed picture on its short arm). High: 2 textures, one per arm. Ultra: 4 textures on two Xs, the second turned 45°. Planes are triangles in game: Ultra has twice the triangles of Medium and High. Split blades by arm needs High or Ultra.",
+    "default": "High"
+  },
+  "base_size": {
+    "title": "Texture size",
+    "tags": [
+      "Game"
+    ],
+    "text": "Texels per billboard texture: between N×N/2 and N×N, in the shape that fits the grass (64: 64×64, 128×32, 64×32...). Each variant and each view adds a texture of this size, so High with 4 variants holds 8 of them per grass type. Larger is sharper up close and costs video memory.",
+    "default": "64"
+  },
+  "use_texconv": {
+    "title": "Compression",
+    "tags": [
+      "Game"
+    ],
+    "text": "With texconv: the diffuse is BC7 (quick); without: DXT5 (built in, lower quality). Normal and smooth/spec maps are BC5 either way. With texconv every card is checked against the compressed file, and texels BC7 made visible outside a card are erased (the log line \"BC7 check\" says how many). Needs texconv's path under Directories (found by itself when possible).",
+    "default": "on when texconv is found"
+  },
+  "skip_generation": {
+    "title": "Skip generation",
+    "tags": [
+      "Game"
+    ],
+    "text": "Grass models whose path contains one of these words get no LOD (mud, debris and the like, which look wrong as billboards). Type a word and press Enter; click × on a word to remove it.",
+    "default": "mud, debris, rock, rubble, phalt, kelp, trash"
+  },
+  "gids": {
+    "title": "Grass cache",
+    "tags": [
+      "Game"
+    ],
+    "text": "The folder holding your grass cache, the Commonwealth*.gid files. Other worldspaces in the folder, such as Far Harbor, are listed in the log and left out.",
+    "off": {
+      "generated": "Cache generation is on, so the cache comes from the load order."
+    }
+  },
+  "fo4edit": {
+    "title": "FO4Edit / xEdit",
+    "tags": [
+      "Game"
+    ],
+    "text": "FO4Edit64.exe or xEdit64.exe. The tool runs it once during staging to copy your load order's grass meshes, materials and textures; its window closes by itself (it may show \"Not Responding\" for a moment). With Mod Organizer 2, start this tool through MO2 so FO4Edit sees the same load order. Found by itself when possible."
+  },
+  "resource_reader": {
+    "title": "Game file reader",
+    "tags": [
+      "Needs build"
+    ],
+    "text": "Where the build gets the game's files (plugins, grass and collision meshes, materials, textures). Built-in reader, xEdit as fallback (default): the tool reads them itself, about 10 seconds faster; xEdit is started only for a file it cannot read, or when the game cannot be found. xEdit, verified by the built-in reader: xEdit finds and copies them, and the built-in reader runs alongside and is compared with it step by step (the Data folder, the load order, the archive list and every file's bytes); the build uses xEdit's files, so it is the same as without the check, and parity_report.json in the output folder says which parts agree. xEdit only: no built-in reader (culling still reads collision meshes from the archives).",
+    "default": "own"
+  },
+  "xlodgen": {
+    "title": "xLODGen",
+    "tags": [
+      "Game"
+    ],
+    "text": "xLODGenx64.exe or FO4LODGenx64.exe. After the build the tool copies its options file into xLODGen's Edit Scripts folder and opens xLODGen with Output\\Runtime as the output folder. Blank: no xLODGen launch; the options file stays in Output\\_generation. Turn on xLODGen's \"Use backlight power\" option, or Backlight has no effect without Light wrap."
+  },
+  "texconv": {
+    "title": "texconv",
+    "tags": [
+      "Game"
+    ],
+    "text": "Texconvx64.exe (usually in xLODGen's Edit Scripts folder). Used for BC7 compression when Compression is on. Found by itself from the xLODGen path when possible."
+  },
+  "adaptive_geometry": {
+    "title": "Adaptive geometry",
+    "tags": [
+      "Game",
+      "Needs build"
+    ],
+    "text": "On: each card is a tight quad or a triangle around the visible grass, so less empty card is drawn. Off: plain rectangles.",
+    "default": "on"
+  },
+  "triangle_allowance": {
+    "title": "Triangle allowance",
+    "tags": [
+      "Game",
+      "Needs build"
+    ],
+    "text": "A triangle card is used when its area is at most this many times the tight quad's. A triangle is 1 triangle in game, a quad 2, so a higher value means fewer triangles but larger cards (more empty card drawn). 1 to 2.",
+    "default": "1.45",
+    "off": {
+      "adaptive_off": "Adaptive geometry is off."
+    }
+  },
+  "card_trim": {
+    "title": "Card trim",
+    "tags": [
+      "Game",
+      "Needs build"
+    ],
+    "text": "Smaller cards, so less empty card is drawn. A card gives up a lone texel at a blade tip when that saves enough area, and the texel is erased so no card edge cuts visible grass. Each step from Light to Strong makes the cards smaller and erases more blade tips.",
+    "default": "Light"
+  },
+  "billboard_variants": {
+    "title": "Billboard variants",
+    "tags": [
+      "Game",
+      "Needs build"
+    ],
+    "text": "Renders per grass type, each with the model turned to another angle; every placed blade picks one. Breaks up the repeating look of a field at no triangle cost; the texture grows with each variant. Auto: 4 per grass type, and with Build atlas as many more (up to 8) as the atlas has room for at the size 4 each need: one more for every type while that fits, then one more at a time down the list of most placed types. Untick Auto to set a count from 1 to 8 for all; without Build atlas 3 costs as much as 4 and 5 to 7 as much as 8. The 3D preview's Variation menu shows them all.",
+    "default": "Auto",
+    "off": {
+      "auto": "Auto is on: the build chooses. Untick Auto to set a count."
+    }
+  },
+  "sort_blades": {
+    "title": "Split blades by arm",
+    "tags": [
+      "Game",
+      "Needs build"
+    ],
+    "text": "Each arm renders only the blades of the model that face its way, instead of all of them. The arms then differ less where they cross.",
+    "default": "on",
+    "off": {
+      "quality": "Quality is Low or Medium, which share one texture between the arms."
+    }
+  },
+  "render_scale": {
+    "title": "Render scale",
+    "tags": [
+      "Needs build"
+    ],
+    "text": "Resolution each grass view is rendered at before it is reduced to its texture. Half takes about a third of the time, Quarter a sixth; blade edges come out a little coarser (7% or 10% of texels change). Texture sizes and cards stay the same.",
+    "default": "Full"
+  },
+  "lod_grass_brightness": {
+    "title": "Brightness",
+    "tags": [
+      "Game",
+      "Preview: remade"
+    ],
+    "text": "The LOD texture's average brightness, as a percentage of the Brightness reference. With Calibrated colour 100% is each grass type's match, and Brightness moves all grass together. With Source colour, set it against the real grass in the 3D preview's Compare view. 10 to 160%.",
+    "default": "100% of Calibrated colour"
+  },
+  "brightness_reference": {
+    "title": "Brightness reference",
+    "tags": [
+      "Game",
+      "Preview: remade"
+    ],
+    "text": "What Brightness is a percentage of. Ticked (Calibrated colour, the default): each grass type is matched to its own full grass. The build draws a patch of the grass and of its LOD as the game draws and lights them, looking toward the sun, and makes the LOD texture as bright as the full grass, hue kept. LOD density does not change it. The log and billboard_analysis.json give every type's result. Not ticked (Source colour): the grass texture's own average colour, the same share for every type.",
+    "default": "on (Calibrated colour)"
+  },
+  "tint": {
+    "title": "Colour tint R/G/B",
+    "tags": [
+      "Game",
+      "Preview: remade"
+    ],
+    "text": "Multiplies the finished colour per channel, to match the full grass under an ENB or weather. 0.50 to 1.50.",
+    "default": "1.00 each"
+  },
+  "detail_strength": {
+    "title": "Detail strength",
+    "tags": [
+      "Game",
+      "Preview: remade"
+    ],
+    "text": "How much of the grass's normal-map relief is painted into the colour. 0 = none. With Normal map Source detail the relief is also in the lighting, so a low value keeps it from showing twice. 0 to 3.",
+    "default": "0.25"
+  },
+  "ambient_occlusion": {
+    "title": "Ambient occlusion",
+    "tags": [
+      "Game",
+      "Preview: remade"
+    ],
+    "text": "Darkens each texel by how much of the sky the grass model's own blades hide (baked from 64 sky directions): dense cores and feet darker, outer blades and tips light. Brightness still sets the average. It also dims sunlight, and knows nothing of neighbouring tufts.",
+    "default": "100%"
+  },
+  "base_darkening": {
+    "title": "Base darkening",
+    "tags": [
+      "Game",
+      "Preview: remade"
+    ],
+    "text": "Darkens the bottom of each billboard, fading out at Darkening height, to fake the shadow at the ground. Up to 60%.",
+    "default": "5%"
+  },
+  "darkening_height": {
+    "title": "Darkening height",
+    "tags": [
+      "Game",
+      "Preview: remade"
+    ],
+    "text": "How far up the billboard Base darkening fades out, as a share of its height.",
+    "default": "20%",
+    "off": {
+      "zero": "Base darkening is 0."
+    }
+  },
+  "middle_darkening": {
+    "title": "Core darkening",
+    "tags": [
+      "Game",
+      "Preview: remade"
+    ],
+    "text": "Darkens the middle of each billboard, where the arms cross, over its whole height. The real tuft's core is darker than its outer blades; on dried and marsh grass the LOD's is not. It does not reduce the step between the arms. One value for all grass: meadow grass does not need it. Up to 60%.",
+    "default": "20%"
+  },
+  "middle_width": {
+    "title": "Core width",
+    "tags": [
+      "Game",
+      "Preview: remade"
+    ],
+    "text": "How far from the crossing Core darkening reaches, as a share of the tuft's half-width.",
+    "default": "20%",
+    "off": {
+      "zero": "Core darkening is 0."
+    }
+  },
+  "terrain_brightness": {
+    "title": "Terrain shading",
+    "tags": [
+      "Game",
+      "Preview: remade"
+    ],
+    "text": "Shades each blade by the land under it (the grass cache's colour), as the full grass is, through the LOD's vertex colours. The texture is lifted so the average stays at Brightness. Only for grass types whose full grass uses vertex colours.",
+    "default": "0%",
+    "off": {
+      "no_terrain": "This grass's shader has no vertex colours, or the cache has no brightness for it."
+    }
+  },
+  "alpha_cutoff": {
+    "title": "Alpha cutoff",
+    "tags": [
+      "Game",
+      "Preview: remade"
+    ],
+    "text": "The game's alpha test: a texel shows when its alpha is above this. Lower gives fuller silhouettes, higher thinner ones. The mip levels keep the grass's coverage at this value. In the 3D preview the cards stay as built; a build fits them again. 64 to 192.",
+    "default": "128"
+  },
+  "alpha_boost": {
+    "title": "Alpha boost",
+    "tags": [
+      "Game",
+      "Preview: remade"
+    ],
+    "text": "How much fuller the texture is made than the render. 0%: it covers what the grass covers. 100%: fuller, about 1.8× the grass's cover on vanilla grass. Less boost also gives smaller cards. In the 3D preview the cards stay as built.",
+    "default": "100%"
+  },
+  "normal_bake": {
+    "title": "Normal bake",
+    "tags": [
+      "Game",
+      "Preview: live"
+    ],
+    "text": "The direction each card is lit from, stored in its mesh. Contour follows each grass type's outline (the arms can differ where they cross). Lean tilts evenly from straight up, so both arms agree. Off stores nothing: each card is lit as its own flat face, and the Normal map turns the light. Either bake loses the real grass's change of brightness as the sun goes round; Off with Source detail keeps it.",
+    "default": "Off"
+  },
+  "contour_tilt": {
+    "title": "Contour tilt",
+    "tags": [
+      "Game",
+      "Preview: live"
+    ],
+    "text": "How far the outer corners of a Contour card lean from straight up (the middle stays up). 0 lights every card from above; larger spreads the light sideways. 0 to 85°.",
+    "default": "47.2°",
+    "off": {
+      "not_contour": "Normal bake is not Contour."
+    }
+  },
+  "lean_angle": {
+    "title": "Lean angle",
+    "tags": [
+      "Game",
+      "Preview: live"
+    ],
+    "text": "How far a Lean card's edges tilt from straight up, widened or narrowed per grass type by its outline. 10 to 45°.",
+    "default": "24°",
+    "off": {
+      "not_lean": "Normal bake is not Lean."
+    }
+  },
+  "up_blend": {
+    "title": "Up blend",
+    "tags": [
+      "Game",
+      "Preview: live"
+    ],
+    "text": "Turns the bake toward straight up. 100%: every card is lit like the ground under it, so no seam and no difference between grass types, but no relief either.",
+    "default": "0%",
+    "off": {
+      "bake_off": "Normal bake is Off: there is nothing to turn."
+    }
+  },
+  "normal_map": {
+    "title": "Normal map",
+    "tags": [
+      "Game",
+      "Preview: live"
+    ],
+    "text": "A normal map per texture on top of the bake (on its own with the bake Off). Source detail: the grass's own blade relief. Dome: rounded like a ball. Detail + dome: both. Off: one tiny shared flat map. Costs one more texture per grass texture (with Build atlas, one more atlas). The arms can differ where they cross.",
+    "default": "Source detail"
+  },
+  "normal_map_strength": {
+    "title": "Normal map strength",
+    "tags": [
+      "Game",
+      "Preview: live"
+    ],
+    "text": "How far the Normal map turns the light from the bake's direction (or from the card's face with the bake Off). Above 100% each texel turns further than the source does. 0 to 400%.",
+    "default": "400%",
+    "off": {
+      "map_off": "Normal map is Off."
+    }
+  },
+  "smooth_distant_normals": {
+    "title": "Normal map filtering",
+    "tags": [
+      "Game",
+      "Preview: live"
+    ],
+    "text": "How the Normal map is reduced for distance (its mip levels), which is all the game shows of the LOD. Ticked: blades tilted left and right are averaged without cancelling out, so the shading stays even and both arms stay lit alike. Not ticked: each reduced texel takes the full tilt of whichever side wins, which looks speckled at some sun angles.",
+    "default": "on",
+    "off": {
+      "map_off": "Normal map is Off."
+    }
+  },
+  "lod_specular": {
+    "title": "Specular strength",
+    "tags": [
+      "Game",
+      "Preview: live"
+    ],
+    "text": "Sun glints kept from the grass's smooth/spec map, on the blade ridges only. 0 = matte, and every card then shares one tiny smooth/spec map.",
+    "default": "0%",
+    "off": {
+      "passthru": "Light wrap is above 0: xLODGen then sets the shader's specular to 0, so the LOD has none in game."
+    }
+  },
+  "specular_spread": {
+    "title": "Specular coverage",
+    "tags": [
+      "Game",
+      "Preview: live"
+    ],
+    "text": "Where Specular strength applies: 0% blade ridges only, 100% the whole card.",
+    "default": "0%",
+    "off": {
+      "matte": "Specular strength is 0.",
+      "passthru": "Light wrap is above 0, so there is no specular on the LOD in game."
+    }
+  },
+  "specular_gloss": {
+    "title": "Gloss limit",
+    "tags": [
+      "Game",
+      "Preview: live"
+    ],
+    "text": "How sharp the glints may get on the ridges, above the gloss at which the sky starts to reflect. 0.70 removes the limit (the source's gloss).",
+    "default": "0.12",
+    "off": {
+      "matte": "Specular strength is 0.",
+      "passthru": "Light wrap is above 0, so there is no specular on the LOD in game."
+    }
+  },
+  "game_gloss": {
+    "title": "Gloss matching",
+    "tags": [
+      "Game",
+      "Preview: live"
+    ],
+    "text": "The game applies a dry grass material's smoothness and specular twice (0.48 becomes 0.23) but the LOD's only once. Ticked: the LOD's are applied twice too, so the LOD is as matte as its full grass. With Light wrap it sets the LOD's gloss to 0.31 instead of 0, the nearest the game allows to the full grass.",
+    "default": "on",
+    "off": {
+      "nothing": "Specular strength is 0 and Light wrap is 0, so there is nothing for it to change.",
+      "no_material": "The build has not reported this model's grass material yet."
+    }
+  },
+  "backlight": {
+    "title": "Backlight",
+    "tags": [
+      "Game",
+      "Preview: live"
+    ],
+    "text": "How much sun shows through cards facing away from it, as a share of the Backlight source. Without Light wrap it only reaches the game with xLODGen's \"Use backlight power\" option on. All grass of a LOD block (4×4 cells) gets the same value: the average of its grass types.",
+    "default": "100%"
+  },
+  "backlight_reference": {
+    "title": "Backlight source",
+    "tags": [
+      "Game",
+      "Preview: live"
+    ],
+    "text": "What Backlight is a share of. Not ticked (Fixed, the default): 1.0 for all grass. Ticked (Grass material): the backlight power of each grass type's material (0 to 1 on vanilla grass); lower values darken the side of the grass turned away from the sun.",
+    "default": "off (Fixed, 1.0)",
+    "off": {
+      "no_material": "The build has not reported this model's grass material yet."
+    }
+  },
+  "light_wrap": {
+    "title": "Light wrap",
+    "tags": [
+      "Game",
+      "Preview: live"
+    ],
+    "text": "How far sunlight wraps round the cards, as the real grass's material does (subsurface rolloff, 2 to 5 on most vanilla grass); 100% uses the material's value. Without it, cards facing away from the sun get only backlight. Above 0, xLODGen is told to keep this tool's grass shader; it then sets specular to 0, so the LOD has no specular and one small smooth/spec map serves all grass. Averaged per LOD block like Backlight.",
+    "default": "100%",
+    "off": {
+      "no_material": "The build has not reported this model's grass material yet."
+    }
+  },
+  "build_atlas": {
+    "title": "Build atlas",
+    "tags": [
+      "Game",
+      "Needs build"
+    ],
+    "text": "All grass textures in one diffuse and one smooth/spec texture, so xLODGen can merge the grass of a LOD block into fewer meshes (fewer draw calls). The atlas is larger than the separate textures and is always loaded whole: 8192×8192 is about 171 MB of video memory. Above 16384 a side the build keeps separate textures and says so. Auto billboard variants fill its free space.",
+    "default": "on"
+  },
+  "renderer": {
+    "title": "Renderer",
+    "tags": [
+      "Needs build"
+    ],
+    "text": "Where the billboard renders run. Ticked (GPU, the default): on the graphics card (Direct3D 12 or Vulkan, through the wgpu package that START.bat installs); if no GPU can be used the build says why and renders on the CPU. Not ticked (CPU): on the processor. Only the renders move to the GPU; the textures, cards and atlas are made the same way. A rare texel can come out one step apart from the CPU's (rounding), too little to see.",
+    "default": "on (GPU)"
+  },
+  "workers": {
+    "title": "CPU workers",
+    "tags": [
+      "Needs build"
+    ],
+    "text": "Processes for the billboards, the proxy cells, cache generation and culling. Auto picks the count from free RAM (minus RAM reserve), and for the billboards at most half the logical CPUs (their renders are limited by memory speed, so more do not render faster); a number is used as given. The result does not depend on the count.",
+    "default": "auto"
+  },
+  "worker_ram_reserve": {
+    "title": "RAM reserve",
+    "tags": [
+      "Needs build"
+    ],
+    "text": "Share of total RAM that Auto leaves free for everything else.",
+    "default": "20%"
+  },
+  "panel_textures": {
+    "title": "Texture preview",
+    "tags": [],
+    "text": "Each billboard texture as it is made, with the outline of its cards. Click one to open the 3D preview of its grass, lit as in the game."
+  },
+  "panel_stats": {
+    "title": "Mesh statistics",
+    "tags": [],
+    "text": "The grass models of the cache, by number of placements, with the triangles and vertices of their LOD. Rows marked left out could not be used (hover one for why); dimmed rows are skipped by a Skip generation word. The totals run as cards are fitted and are final when the build ends: every grass model's meshes counted once, and with LOD level ticked the triangles and vertices of LOD4 and LOD8 together."
+  },
+  "start": {
+    "title": "Start Full Build",
+    "tags": [],
+    "text": "Stages the load order with FO4Edit, makes the textures and proxy meshes, then opens xLODGen if its path is set. Settings are kept for next time."
+  },
+  "open_output": {
+    "title": "Open Output Folder",
+    "tags": [],
+    "text": "Opens Output in the tool's folder. Runtime holds the finished LOD and grass textures; _generation the proxies and options file."
+  },
+  "clean_up_pack": {
+    "title": "Clean up and pack",
+    "tags": [],
+    "text": "Run it once xLODGen has written its LOD to Output\\Runtime. It removes the grass options files this tool put in xLODGen's Edit Scripts folder (only files written by this tool), so later xLODGen runs leave the grass out. Then it packs Output\\Runtime into Output\\Packed, ready to install with a mod manager. LODs.zip holds FO4GrassLOD.esp, a light plugin with no records that makes the game load its two archives: FO4GrassLOD - Main.ba2 (the LOD meshes) and FO4GrassLOD - Textures.ba2 (the textures, each as one chunk, so the game reads it whole as it reads a loose file). Grass Cache.zip holds the grass cache in a Grass folder: the culled cache in Output\\Runtime\\Grass, else the generated or chosen grass cache. The loose files stay in Output\\Runtime."
+  },
+  "lit_view": {
+    "title": "Preview / Compare",
+    "tags": [],
+    "text": "Preview: one placement of the LOD card. Compare: a patch of the real grass beside the same patch as LOD, lit alike, for setting Brightness and Tint."
+  },
+  "lit_weather": {
+    "title": "Weather",
+    "tags": [],
+    "text": "Sun, sky light, fog, tone mapping and colour grading of a frame captured in the game. The note below says which frame."
+  },
+  "lit_sun_height": {
+    "title": "Sun height",
+    "tags": [],
+    "text": "The sun's height above the horizon. Moving it away from the captured frame keeps that frame's sun colour and sky light.",
+    "default": "the captured frame's"
+  },
+  "lit_sun_dir": {
+    "title": "Sun direction",
+    "tags": [],
+    "text": "Where the sun is, round the grass, in degrees. Turning it shows how the real grass and the LOD change their brightness and tint with the sun."
+  },
+  "lit_seen": {
+    "title": "Viewing distance",
+    "tags": [],
+    "text": "How far away the grass is taken to be, in game units: sets the ambient occlusion, the fog and the haze. The picture's size does not change. With the game's default uGridsToLoad of 5 the LOD starts about 8,000 to 12,000 units away."
+  },
+  "lit_state": {
+    "title": "As built / Changed",
+    "tags": [],
+    "text": "Whether the Normal, Specular and Shader values shown are this build's. Copy to settings keeps the shown values for the next build; Reset goes back."
+  },
+  "tex_state": {
+    "title": "As built / Changed",
+    "tags": [],
+    "text": "Whether the Diffuse values shown are this build's. The 3D preview makes the texture again with them, with the build's own code."
+  },
+  "lit_copy": {
+    "title": "Copy to settings",
+    "tags": [],
+    "text": "Puts the preview's values into the Advanced settings, for the next build."
+  },
+  "lit_reset": {
+    "title": "Reset",
+    "tags": [],
+    "text": "Back to the values this build was made with."
+  },
+  "viewer_variation": {
+    "title": "Variation",
+    "tags": [],
+    "text": "Every billboard variant of this grass, each on its own card. V steps through them."
+  },
+  "viewer_mip": {
+    "title": "Mip level",
+    "tags": [],
+    "text": "Auto: the GPU picks a level per pixel from the whole mip chain, as the game does. A level: every plane shows that level. [ and ] step through them."
+  },
+  "viewer_sharp": {
+    "title": "Point filtering",
+    "tags": [],
+    "text": "Nearest-texel filtering: every texel shows as a square."
+  },
+  "viewer_edges": {
+    "title": "Wireframe",
+    "tags": [],
+    "text": "Draws the card triangles' edges."
+  },
+  "viewer_ground": {
+    "title": "Ground grid",
+    "tags": [],
+    "text": "The ground at the grass root, with the X axis in red and the Y axis in blue."
+  },
+  "viewer_view": {
+    "title": "3D view",
+    "tags": [],
+    "text": "Drag or arrow keys: rotate. Mouse wheel or + and −: zoom. Double-click: reset the view. Esc: close."
+  },
+  "rust": {
+    "title": "Rust code",
+    "tags": [
+      "Needs build"
+    ],
+    "text": "Parts of the build that run as compiled Rust code (fo4grasslod\\bin\\fo4grasslod_rust.dll) instead of Python: LOD density, grass generation and culling, the CPU work of the billboard renders, the proxies, and the textures' mip chains and atlas. Each part keeps its Python code as the reference. On, Python as fallback (default): the Rust code, about five times as fast; Python runs only where the Rust code cannot (the library is missing, or numpy on this machine differs from what the Rust code was checked against). With texconv it also skips compressing texture blocks that were already compressed. Checked against Python: both run and the build uses the Python result; parity_report.json in the output folder says, for each part, whether the two agree and how long each took. Use it after updating Pillow or numpy. Off: Python only.",
+    "default": "on"
+  }
+}
