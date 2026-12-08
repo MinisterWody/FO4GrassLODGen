@@ -223,19 +223,6 @@ class _Grid:
         return out
 
 
-def neighbour_pairs(x: np.ndarray, y: np.ndarray, reach: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Every pair (i < j in the input order) closer than ``reach``: (i, j, distance).
-    Not used by the build: the tests check the fast paths' pairs against it."""
-    empty = (np.empty(0, np.int32), np.empty(0, np.int32), np.empty(0, np.float64))
-    if len(x) < 2 or reach <= 0:
-        return empty
-    grid = _Grid(x, y, reach)
-    found = [piece for dx, dy in NEIGHBOUR_CELLS for piece in grid.pairs(dx, dy)]
-    if not found:
-        return empty
-    return tuple(np.concatenate([f[k] for f in found]) for k in range(3))
-
-
 def pair_weight(d: np.ndarray, r: np.ndarray, neighbour_weight: float) -> np.ndarray:
     """What a neighbour at distance ``d`` adds to a card's weight (footprint radius ``r``)."""
     q = np.clip(d / (2.0 * r), 0.0, 1.0)
@@ -1119,8 +1106,8 @@ def thin_cache(
         os.replace(tmp, target)
 
     # The write in Rust under the Rust code setting (gidwrite.rs). Called through ctypes it runs
-    # without the GIL, so it does not hold up the asset staging it runs alongside (0.2.9.74:
-    # in Python, its threads slowed that by about as long as they wrote). The files it leaves,
+    # without the GIL, so it does not hold up the asset staging it runs alongside (in Python,
+    # its threads slow that by about as long as they write). The files it leaves,
     # and all of them with Rust off, are written here (the reference).
     py_plans, left, why, tn = plans, None, '', 0.0
     if use != 'off':

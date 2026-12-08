@@ -51,7 +51,7 @@ Mip levels: the average of two directions is shorter than either, and here any m
 length turns the normal toward the viewer. The LOD is only ever seen through the smaller levels
 (about level 4 at 8,000 units, 5 at 14,000), so how they are made is what the player sees.
 
-    Normal map filtering off (0.2.9.88 and earlier): each level averages the directions and
+    Normal map filtering off: each level averages the directions and
         gives the result the average length of the texels it came from. Where blades leaning
         left and right meet, the average points to whichever side wins, at full tilt: texel by
         texel the side changes, and at a distance the LOD looks speckled, with more contrast
@@ -211,16 +211,6 @@ def decode(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Stored texels -> (a, b)."""
     x = np.asarray(rgb, np.float64)
     return x[..., 0] / 127.5 - 1.0, 1.0 - x[..., 1] / 127.5
-
-
-def game_normal(rgb, tangent, bitangent, normal, toward_viewer) -> np.ndarray:
-    """The normal the game shades one texel with (before its camera clamp), for a vertex
-    frame as the proxies store it. ``toward_viewer``: 1 on the face ``normal`` points out
-    of, -1 on the other. For tests and for reasoning about a map."""
-    x, y = (float(np.asarray(rgb)[i]) / 127.5 - 1.0 for i in (0, 1))
-    z = float(np.sqrt(max(1.0 - x * x - y * y, 0.0))) * (1.0 if toward_viewer >= 0 else -1.0)
-    n = x * np.asarray(tangent, float) + y * np.asarray(bitangent, float) + z * np.asarray(normal, float)
-    return n / max(float(np.linalg.norm(n)), 1e-12)
 
 
 def mip_chain(base: np.ndarray, smooth: bool = False) -> list[np.ndarray]:

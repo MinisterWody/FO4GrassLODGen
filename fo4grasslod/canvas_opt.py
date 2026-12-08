@@ -40,16 +40,15 @@ from PIL import Image
 from . import cardfit, rust, normalmap
 from .billboard import _dilate, _dxt5_roundtrip_rgba, _order_for_mesh, _support_fit
 from .dds import bleed_rgb, resolve_fant_keep_coverage_x4_any, write_bc5_levels, write_bc5_mipped, write_dxt5_mipped
+from .defaults import BASE_SIZE as DEFAULT_BASE_SIZE, TRIANGLE_ALLOWANCE
 
 BASE_SIZES = (16, 32, 64, 128, 256, 512)
-DEFAULT_BASE_SIZE = 64
 BORDER = 1  # transparent clamp border, texels per side
 MIN_SIDE = 4  # one BC3 block
 ALPHA_THRESHOLD = 128
 ALPHA_SAFETY_TEXELS = 1  # card polygons enclose opaque texels grown by this much
-# A triangle replaces the tight quad when its area is at most this multiple of the
-# quad's. Raising it gives more triangles and more overdraw; it never changes a texture.
-TRIANGLE_ALLOWANCE = 1.45
+# (defaults.TRIANGLE_ALLOWANCE: a triangle replaces the tight quad when its area is at most this
+# multiple of the quad's. Raising it gives more triangles and more overdraw; it never changes a texture.)
 
 SHAPE_RECT = 'rect'  # axis-aligned rectangle around the visible texels
 SHAPE_QUAD = 'quad'  # tight convex quad

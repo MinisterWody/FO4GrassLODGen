@@ -1,4 +1,4 @@
-"""The proxy geometry of 0.2.9.19, verbatim: every variation of a model built on its own.
+"""The proxy geometry with every variation of a model built on its own.
 
 builds the variations of a model in one pass (geometry._cards_for_chunk). This is
 the reference its output is compared with, value for value (test_proxy_one_pass.py).

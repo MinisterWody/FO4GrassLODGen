@@ -11,20 +11,21 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from fo4grasslod import atlas, texconv
-from fo4grasslod.dds import decode_dds_level
+from fo4grasslod import atlas, packing, texconv
 from fo4grasslod.geometry import build_proxy
 from fo4grasslod.gid import read_gid
-from fo4grasslod.naming import ATLAS_TEXTURE, SHARED_NORMAL_TEXTURE, runtime_texture_path
+from fo4grasslod.naming import ATLAS_TEXTURE, runtime_texture_path
 from fo4grasslod.nif_proxy import build_proxy_nif, parse_proxy_nif
 from fo4grasslod.pipeline import bake_runtime_textures
-from fo4grasslod.visual import VisualSettings
-from fo4grasslod.variants import to_atlas
 from test_pipeline_bake import MODEL, _stage, _write_gid
 from test_quality import SCENE, _scene
 from fo4grasslod import dds
+from plain_look import plain
 
-ON = VisualSettings(build_atlas=True)
+SHARED_NORMAL_TEXTURE = ATLAS_TEXTURE[:-4] + '_n.dds'
+NAMES = {'Commonwealth.Grass.dds', 'Commonwealth.Grass_s.dds', 'Commonwealth.Grass_n.dds'}
+
+ON = plain(build_atlas=True)
 
 
 def _two_models(root: Path):
@@ -72,16 +73,12 @@ def test_build_atlas_leaves_three_grass_textures(tmp_path, quality):
         atlas_info=info,
         events=events.append,
     )
-    assert {p.name for p in rt.rglob('*.dds')} == {
-        'commonwealth.grass.dds',
-        'commonwealth.grass_s.dds',
-        'commonwealth.grass_n.dds',
-    }
+    assert {p.name for p in rt.rglob('*.dds')} == NAMES
     assert info['built'] and info['textures'] == sum(len(b.views) for b in bakes.values())
     d = _file(rt, ATLAS_TEXTURE)
     w, h = _size(d)
     assert (w, h) == (info['width'], info['height']) and w & (w - 1) == 0 and h & (h - 1) == 0
-    assert _size(d.with_name('commonwealth.grass_s.dds')) == (w, h)
+    assert _size(d.with_name('Commonwealth.Grass_s.dds')) == (w, h)
     # The live panels read the models' own textures from the preview folder.
     tex = [e for e in events if e['type'] == 'texture']
     assert tex and all(e['location'] == 'preview' and _file(pv, e['texture']).exists() for e in tex)
@@ -97,47 +94,70 @@ def test_build_atlas_leaves_three_grass_textures(tmp_path, quality):
     assert {s.texture_path for s in proxy.shapes} == {ATLAS_TEXTURE}
     parsed = parse_proxy_nif(build_proxy_nif(proxy)[0])
     for t in parsed.textures.values():
-        assert t[0] == ATLAS_TEXTURE and t[1] == SHARED_NORMAL_TEXTURE and t[7] == ATLAS_TEXTURE[:-4] + '_s.dds'
+        # (the proxies name their textures in lower case, the shared maps as named)
+        assert (
+            t[0] == ATLAS_TEXTURE.lower()
+            and t[1] == SHARED_NORMAL_TEXTURE
+            and t[7] == ATLAS_TEXTURE.lower()[:-4] + '_s.dds'
+        )
     for s in proxy.shapes:
         assert s.uvs.min() >= 0 and s.uvs.max() <= 1
     assert plan_alpha[0].max() < 128 and plan_alpha[-1].max() < 128
 
 
-def test_atlas_cards_never_reach_another_texture(tmp_path):
+def _plans(monkeypatch):
+    """The atlas plans the build uses."""
+    plans = []
+    real = atlas.plan_atlas
+
+    def spy(*a, **k):
+        plans.append(real(*a, **k))
+        return plans[-1]
+
+    monkeypatch.setattr(atlas, 'plan_atlas', spy)
+    return plans
+
+
+def test_atlas_cards_never_reach_another_texture(tmp_path, monkeypatch):
+    """No card lies over a texel of another texture's grass (or another piece of its own) in the
+    atlas: they lie over transparent texels only (packing.py)."""
     staged = _two_models(tmp_path / 'stage')
     rt, pv = tmp_path / 'Runtime', tmp_path / 'Preview'
+    plans = _plans(monkeypatch)
     cards, bakes = bake_runtime_textures(
         staged, tmp_path / 'stage', rt, workers=1, quality='high', visual=ON, preview_root=pv
     )
-    # Re-plan from the preview textures to know where each one went.
-    tiles = []
+    (plan,) = plans
+    W, H = plan.width, plan.height
+    opaque = np.zeros((H, W), bool)
+    owner = np.full((H, W), -1)
+    parts = []  # (piece number, texture, first column, columns, x, y)
+    for tex, pieces in plan.pieces.items():
+        rgba = np.load(_file(pv, tex).with_suffix('.npz'))['rgba']
+        th = rgba.shape[0]
+        for first, n, x, y in pieces:
+            opaque[y : y + th, x : x + n] = rgba[:, first : first + n, 3] >= 128
+            owner[y : y + th, x : x + n] = len(parts)
+            parts.append((len(parts), tex, first, n, x, y))
+    ys, xs = np.mgrid[0:H, 0:W] + 0.5
+    checked = 0
     for model in sorted(bakes):
-        polys = atlas.card_polygons(model, bakes[model].card)
-        for v in bakes[model].views:
-            data = np.load(_file(pv, v.texture).with_suffix('.npz'))
-            tiles.append(atlas.AtlasTile(v.texture, data['rgba'], data['spec'], polys[v.texture]))
-    plan = atlas.plan_atlas(tiles)
-    raw = _file(rt, ATLAS_TEXTURE).read_bytes()
-    for level in range(0, 4):
-        a = np.asarray(decode_dds_level(raw, level).convert('RGBA'))[..., 3].astype(int)
-        H, W = a.shape
-        for t in tiles:
-            x, y = plan.offsets[t.texture]
-            th, tw = t.rgba.shape[:2]
-            own = np.zeros((H, W), bool)
-            own[y >> level : (y + th) >> level, x >> level : (x + tw) >> level] = True
-            for poly in t.polygons:
-                p = np.asarray(to_atlas(poly, plan.transform(t.texture))) * (W, H)
-                ys, xs = np.mgrid[0:H, 0:W]
+        for tex, (n, polys) in atlas.card_tiles(model, bakes[model].card).items():
+            th, tw = plan.sizes[tex]
+            w = tw // n
+            for slot, poly in polys:
+                col = slot * w
+                k, _t, first, cols, x, y = next(p for p in parts if p[1] == tex and p[2] <= col < p[2] + p[3])
+                pts = np.asarray(poly, np.float64).reshape(-1, 2) * (w, th) + (x + col - first, y)
                 inside = np.ones((H, W), bool)
-                n = len(p)
-                area = sum(p[i, 0] * p[(i + 1) % n, 1] - p[(i + 1) % n, 0] * p[i, 1] for i in range(n))
+                area = sum(pts[i - 1, 0] * pts[i, 1] - pts[i, 0] * pts[i - 1, 1] for i in range(len(pts)))
                 sgn = 1 if area > 0 else -1
-                for i in range(n):
-                    (x0, y0), (x1, y1) = p[i], p[(i + 1) % n]
-                    edge = np.hypot(x1 - x0, y1 - y0) or 1
-                    inside &= sgn * ((x1 - x0) * (ys + 0.5 - y0) - (y1 - y0) * (xs + 0.5 - x0)) / edge >= -1
-                assert not (inside & ~own & (a >= 128)).any(), (t.texture, level)
+                for i in range(len(pts)):
+                    (x0, y0), (x1, y1) = pts[i - 1], pts[i]
+                    inside &= sgn * ((x1 - x0) * (ys - y0) - (y1 - y0) * (xs - x0)) >= 0
+                assert not (inside & opaque & (owner != k)).any(), (tex, slot)
+                checked += 1
+    assert checked >= 2 * 4
 
 
 def test_atlas_keeps_each_texture_own_mips(tmp_path):
@@ -159,9 +179,9 @@ def test_atlas_keeps_each_texture_own_mips(tmp_path):
         # The texture's plain chain: cards reaching outside read the atlas margin, so
         # nothing is erased from any level.
         own = mip_chain(t.rgba, threshold=128)
-        x, y = plan.offsets[t.texture]
+        ((_first, _n, x, y),) = plan.pieces[t.texture]
         for k in range(plan.exact_levels + 1):
-            if min(own[0].shape[:2]) >> k < atlas.EXACT_MIN_TEXELS:
+            if min(own[0].shape[:2]) >> k < packing.EXACT_MIN_TEXELS:
                 break
             got = diffuse[k][y >> k : (y >> k) + own[k].shape[0], x >> k : (x >> k) + own[k].shape[1]]
             assert np.array_equal(got, own[k]), (t.texture, k)
@@ -170,8 +190,8 @@ def test_atlas_keeps_each_texture_own_mips(tmp_path):
 
 
 def test_too_large_atlas_keeps_separate_textures(tmp_path, monkeypatch):
-    monkeypatch.setattr(atlas, 'ATLAS_MAX_SIDE', 16)
-    monkeypatch.setattr(atlas.plan_atlas, '__kwdefaults__', {'margin': atlas.ATLAS_MARGIN, 'max_side': 16})
+    monkeypatch.setattr(atlas.plan_atlas, '__kwdefaults__', {**atlas.plan_atlas.__kwdefaults__, 'max_side': 16})
+    monkeypatch.setattr(packing.smallest, '__defaults__', (16,))
     staged = _two_models(tmp_path / 'stage')
     rt, pv = tmp_path / 'Runtime', tmp_path / 'Preview'
     info = {}
@@ -181,35 +201,12 @@ def test_too_large_atlas_keeps_separate_textures(tmp_path, monkeypatch):
     assert not info['built'] and 'larger than' in info['reason']
     assert all(c.texture_path is None for c in cards.values())
     names = {p.name for p in rt.rglob('*.dds')}
-    assert 'commonwealth.grass.dds' not in names and 'commonwealth.grass_n.dds' in names
+    assert 'Commonwealth.Grass.dds' not in names and 'Commonwealth.Grass_n.dds' in names
+    # (the textures are padded to a power of two, as without Build atlas)
+    assert all(_size(p)[0] & (_size(p)[0] - 1) == 0 for p in rt.rglob('*.dds'))
     for model in (MODEL, SCENE):
         rel = runtime_texture_path(model)
         assert _file(rt, rel).read_bytes() == _file(pv, rel).read_bytes()
-
-
-def test_switching_atlas_on_and_off_leaves_only_what_the_build_uses(tmp_path):
-    staged = _two_models(tmp_path / 'stage')
-    rt, pv = tmp_path / 'Runtime', tmp_path / 'Preview'
-    # xLODGen's object LOD atlas shares the folder; it stays
-    keep = rt / 'textures' / 'terrain' / 'commonwealth' / 'objects' / 'commonwealth.objects.dds'
-    keep.parent.mkdir(parents=True)
-    keep.write_bytes(b'keep me')
-    # An old build's per-model normal maps go away.
-    old_n = _file(rt, runtime_texture_path(MODEL)[:-4] + '_n.dds')
-    old_n.write_bytes(b'old')
-    bake_runtime_textures(staged, tmp_path / 'stage', rt, workers=1, quality='medium')
-    separate = {p.name for p in rt.rglob('*.dds')} - {keep.name}
-    assert not old_n.exists() and 'commonwealth.grass_n.dds' in separate and 'commonwealth.grass.dds' not in separate
-    assert len(separate) == 2 * 2 + 1
-    bake_runtime_textures(staged, tmp_path / 'stage', rt, workers=1, quality='medium', visual=ON, preview_root=pv)
-    assert {p.name for p in rt.rglob('*.dds')} - {keep.name} == {
-        'commonwealth.grass.dds',
-        'commonwealth.grass_s.dds',
-        'commonwealth.grass_n.dds',
-    }
-    bake_runtime_textures(staged, tmp_path / 'stage', rt, workers=1, quality='medium')
-    assert {p.name for p in rt.rglob('*.dds')} - {keep.name} == separate
-    assert keep.read_bytes() == b'keep me'
 
 
 def test_webui_reads_preview_textures_from_the_preview_folder(tmp_path):
@@ -231,7 +228,7 @@ def test_alignment_grows_with_texture_size():
         return [atlas.AtlasTile(f't{i}', z, None, []) for i in range(3)]
 
     def alignment(ts):
-        return atlas._alignment(min(min(t.rgba.shape[:2]) for t in ts))
+        return packing.alignment(min(min(t.rgba.shape[:2]) for t in ts))
 
     # Each texture stays whole in the atlas's mips until it is 4 texels across.
     assert alignment(tiles(32, 256)) == 16  # size 64: the minimum
@@ -239,7 +236,7 @@ def test_alignment_grows_with_texture_size():
     assert alignment(tiles(64, 512)) == 16
     plan = atlas.plan_atlas(tiles(256, 2048), max_side=65536)
     assert plan.align == 64 and plan.exact_levels == 6
-    assert all(x % 64 == 0 and y % 64 == 0 for x, y in plan.offsets.values())
+    assert all(x % 64 == 0 and y % 64 == 0 for parts in plan.pieces.values() for _f, _n, x, y in parts)
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='the stand-in is a Python script, not an .exe')
@@ -269,11 +266,7 @@ def test_build_atlas_with_texconv(tmp_path, monkeypatch):
         texconv.configure(None)
     assert not failed and cards
     assert info['built']
-    assert {p.name for p in rt.rglob('*.dds')} == {
-        'commonwealth.grass.dds',
-        'commonwealth.grass_s.dds',
-        'commonwealth.grass_n.dds',
-    }
+    assert {p.name for p in rt.rglob('*.dds')} == NAMES
     # The atlas itself went through texconv too (BC7 payload, DX10 header).
     raw = _file(rt, ATLAS_TEXTURE).read_bytes()
     assert struct.unpack_from('<I', raw, 128)[0] == 98
@@ -283,7 +276,7 @@ def test_build_atlas_with_texconv(tmp_path, monkeypatch):
 def test_every_shape_has_its_own_shader_and_texture_set(tmp_path):
     # LODGen keeps the texture of only one of the shapes that share a shader property or a
     # texture set in a NIF and writes the others with its fallback (Shared\\FlatWhite01_d.dds):
-    # in the 0.2.9.19 atlas BTOs one grass type per cell had the atlas, every other the
+    # with shared ones, one grass type per cell would have the atlas, every other the
     # fallback. With the atlas all shapes of a cell use the same texture, so each needs its own.
     staged = _two_models(tmp_path / 'stage')
     cards, _ = bake_runtime_textures(
@@ -310,7 +303,7 @@ def test_every_shape_has_its_own_shader_and_texture_set(tmp_path):
     shaders = [s.shader_ref for s in parsed.shapes]
     assert len(set(shaders)) == len(parsed.shapes)
     assert len(parsed.textures) == len(parsed.shapes) and stats.texture_count == 1
-    assert all(t[0] == ATLAS_TEXTURE and t[1] == SHARED_NORMAL_TEXTURE for t in parsed.textures.values())
+    assert all(t[0] == ATLAS_TEXTURE.lower() and t[1] == SHARED_NORMAL_TEXTURE for t in parsed.textures.values())
     # The gate refuses a NIF whose shapes share the blocks: point shape 2 at shape 1's shader.
     from fo4grasslod.nif_header import split_blocks
 

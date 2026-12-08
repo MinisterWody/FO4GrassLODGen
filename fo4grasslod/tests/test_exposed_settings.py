@@ -9,10 +9,11 @@ import pytest
 
 from fo4grasslod import dds, shading, viewerdata, visual
 from fo4grasslod.geometry import REFERENCE_ANCHOR_OFFSET, GrassGroup, _card_planes, _cards_for_instances
-from fo4grasslod.visual import DEFAULT_CONTOUR_TILT, VisualSettings
+from fo4grasslod.visual import DEFAULT_CONTOUR_TILT
 
 from test_pipeline_bake import MODEL, _stage, small_view_raster  # noqa: F401  (autouse fixture)
-from test_texture_look import _build, _same, _staged, compressed  # noqa: F401  (fixture)
+from test_texture_look import _build, _look, _same, _staged, compressed  # noqa: F401  (fixture)
+from plain_look import plain
 
 
 # ---------------------------------------------------------------- Alpha boost
@@ -52,11 +53,11 @@ def test_no_boost_covers_what_the_render_covers():
 
 def test_a_build_with_less_boost(tmp_path, compressed):  # noqa: F811
     staged = _staged(tmp_path / 'stage')
-    full = VisualSettings(billboard_variants=2.0)
+    full = plain(billboard_variants=2.0)
     full_events = _build(tmp_path, 'full', staged, full)
     a = {k: v for k, v in compressed.items()}
     compressed.clear()
-    none = VisualSettings(billboard_variants=2.0, alpha_boost=0.0)
+    none = plain(billboard_variants=2.0, alpha_boost=0.0)
     events = _build(tmp_path, 'none', staged, none)
     assert set(compressed) == set(a)
     for name in a:
@@ -81,9 +82,7 @@ def test_a_build_with_less_boost(tmp_path, compressed):  # noqa: F811
     assert set(small) == set(large) and sum(small.values()) < sum(large.values())
     # The preview makes the build's texture again from the saved alpha before the boost.
     for name, levels in compressed.items():
-        again = viewerdata.rebake_diffuse(
-            tmp_path / 'none' / 'pv', name, viewerdata.TextureLook(alpha_cutoff=128, alpha_boost=0.0)
-        )
+        again = viewerdata.rebake_diffuse(tmp_path / 'none' / 'pv', name, _look(none))
         _same(again, levels)
 
 
@@ -110,14 +109,12 @@ def test_source_reference_keeps_the_textures_own_colour():
         got = _linear(out[..., :3])[seen].mean(0)
         assert np.allclose(got, src * pct / 100.0, rtol=0.02, atol=0.002)
         assert np.array_equal(out[..., 3], rgba[..., 3])
-    # Legacy (the pipeline's own default; Calibrated before 0.2.9.84) is darker than the source
-    # and darkens blue the most.
-    cal = _linear(shading.apply_a8_diffuse(rgba, normal, brightness_percent=100.0)[..., :3])[seen].mean(0)
-    assert (cal < src).all() and cal[2] / src[2] < cal[0] / src[0]
+    # Calibrated (the default) makes the texture at the source colour (the grass type's gain comes after)
     assert np.array_equal(
-        shading.apply_a8_diffuse(rgba, normal), shading.apply_a8_diffuse(rgba, normal, reference='legacy')
+        shading.apply_a8_diffuse(rgba, normal, reference='source'), shading.apply_a8_diffuse(rgba, normal)
     )
-    # Calibrated makes the texture at the source colour (the grass type's gain comes after)
+    with pytest.raises(ValueError):
+        shading.apply_a8_diffuse(rgba, normal, reference='legacy')
     assert np.array_equal(
         shading.apply_a8_diffuse(rgba, normal, reference='source'),
         shading.apply_a8_diffuse(rgba, normal, reference='calibrated'),
@@ -130,17 +127,15 @@ def test_source_reference_keeps_the_textures_own_colour():
 
 def test_brightness_reference_in_a_build_and_in_the_preview(tmp_path, compressed):  # noqa: F811
     staged = _staged(tmp_path / 'stage')
-    _build(tmp_path, 'a', staged, VisualSettings(billboard_variants=2.0))
+    _build(tmp_path, 'a', staged, plain(billboard_variants=2.0))
     built = {k: v for k, v in compressed.items()}
     compressed.clear()
-    look = VisualSettings(billboard_variants=2.0, brightness_reference='source')
+    look = plain(billboard_variants=2.0, brightness_reference='source')
     _build(tmp_path, 'b', staged, look, brightness=30.0, viewer=False)
     for name, levels in compressed.items():
         assert not np.array_equal(levels[0][..., :3], built[name][0][..., :3])
         assert np.array_equal(levels[0][..., 3], built[name][0][..., 3])
-        again = viewerdata.rebake_diffuse(
-            tmp_path / 'a' / 'pv', name, viewerdata.TextureLook(brightness=30.0, brightness_reference='source')
-        )
+        again = viewerdata.rebake_diffuse(tmp_path / 'a' / 'pv', name, _look(look, brightness=30.0))
         _same(again, levels)
 
 
@@ -156,7 +151,7 @@ def _frame(card, key, *up):
 
 
 def test_contour_tilt(tmp_path):
-    assert DEFAULT_CONTOUR_TILT == 47.2 and VisualSettings().contour_up == shading.V_BASE_UP
+    assert DEFAULT_CONTOUR_TILT == 47.2 and plain().contour_up == shading.V_BASE_UP
     assert visual.contour_up(30.0) == pytest.approx(math.cos(math.radians(30.0)))
     from fo4grasslod.pipeline import bake_runtime_textures
 
@@ -209,10 +204,10 @@ def test_specular_spread_and_gloss():
 
 
 def test_settings():
-    v = VisualSettings()
+    v = visual.VisualSettings()
     assert (v.alpha_boost, v.brightness_reference, v.contour_tilt, v.specular_spread, v.specular_gloss) == (
         100.0,
-        'legacy',
+        'calibrated',
         47.2,
         0.0,
         0.12,
@@ -244,7 +239,7 @@ def test_settings():
         with pytest.raises(ValueError):
             visual.from_mapping(bad, strict=True)
     # (saved settings that cannot be read fall back to the shipped defaults)
-    assert visual.from_mapping({'alpha_boost': 'x', 'specular_gloss': 2}, strict=False) == visual.shipped()
+    assert visual.from_mapping({'alpha_boost': 'x', 'specular_gloss': 2}, strict=False) == visual.VisualSettings()
     ap = argparse.ArgumentParser()
     visual.add_arguments(ap)
     args = ap.parse_args(

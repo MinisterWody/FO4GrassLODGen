@@ -1,9 +1,9 @@
 """Best-effort discovery of the external Windows tools used by FO4GrassLODGen.
 
-Automatic discovery deliberately selects 64-bit executables only. A saved user choice
-wins whenever it still exists (a 32-bit name is upgraded to the 64-bit sibling beside
-it), then explicit environment variables/PATH/App Paths, then a bounded scan of likely
-modding/tool roots. It never changes or installs any tool.
+A saved user choice wins whenever it still exists, then explicit environment variables/PATH/
+App Paths, then a bounded scan of likely modding/tool roots. Discovery takes the 64-bit
+executables; for xEdit, a 32-bit one when no 64-bit one is found anywhere. It never changes
+or installs any tool.
 """
 
 from __future__ import annotations
@@ -14,16 +14,17 @@ import os
 import shutil
 from pathlib import Path
 
-# Ordered by preference. Automatic discovery never selects the 32-bit siblings.
+# Ordered by preference. xEdit is always started with -FO4, so its names that do not say the
+# game run in Fallout 4 mode too: xEdit64.exe, and xFOEdit64.exe (the Fallout games' name in
+# the current xEdit release).
 TOOL_NAMES = {
-    'fo4edit': ('FO4Edit64.exe', 'xEdit64.exe'),
+    'fo4edit': ('FO4Edit64.exe', 'xFOEdit64.exe', 'xEdit64.exe'),
     'xlodgen': ('xLODGenx64.exe', 'FO4LODGenx64.exe'),
     'texconv': ('Texconvx64.exe',),
 }
-LEGACY_32_NAMES = {
-    'fo4edit': ('FO4Edit.exe', 'xEdit.exe'),
-    'xlodgen': ('xLODGen.exe', 'FO4LODGen.exe'),
-    'texconv': ('Texconv.exe',),
+# The 32-bit names, taken only when none of the kind's TOOL_NAMES is found anywhere.
+FALLBACK_NAMES = {
+    'fo4edit': ('FO4Edit.exe', 'xFOEdit.exe', 'xEdit.exe'),
 }
 ENV_NAMES = {
     'fo4edit': ('FO4EDIT_PATH', 'XEDIT_PATH'),
@@ -43,34 +44,17 @@ def _valid_exe(value) -> Path | None:
 
 
 def _preferred_x64(kind: str, value) -> Path | None:
-    """Return a valid x64 tool path, upgrading a 32-bit sibling when possible."""
+    """A valid tool path with one of the known 64-bit names, else None."""
     p = _valid_exe(value)
     if p is None:
         return None
-    allowed = {name.lower() for name in TOOL_NAMES[kind]}
-    if p.name.lower() in allowed:
-        return p
-    # Old settings may contain the 32-bit executable selected by previous discovery.
-    # If the corresponding x64 executable lives beside it, transparently upgrade it.
-    if p.name.lower() in {name.lower() for name in LEGACY_32_NAMES[kind]}:
-        for name in TOOL_NAMES[kind]:
-            q = _valid_exe(p.parent / name)
-            if q is not None:
-                return q
-    return None
+    return p if p.name.lower() in {name.lower() for name in TOOL_NAMES[kind]} else None
 
 
 def _user_choice(kind: str, value) -> Path | None:
-    """A tool the user chose (saved setting): kept as long as it is an existing .exe.
-
-    Only discovery is limited to the known 64-bit names. A saved choice may be a renamed
-    or relocated build, or a 32-bit tool the user picked on purpose; a 32-bit name is
-    still upgraded to the 64-bit executable when that sits beside it.
-    """
-    p = _valid_exe(value)
-    if p is None:
-        return None
-    return _preferred_x64(kind, p) or p
+    """A tool the user chose (saved setting): kept as long as it is an existing .exe, whatever
+    its name (a renamed or relocated build, or a 32-bit tool). Only discovery goes by names."""
+    return _valid_exe(value)
 
 
 def _remember_choice(found: dict[str, Path], kind: str, value) -> None:
@@ -80,15 +64,7 @@ def _remember_choice(found: dict[str, Path], kind: str, value) -> None:
             found[kind] = p
 
 
-def _remember(found: dict[str, Path], kind: str, value) -> None:
-    if kind in found:
-        return
-    p = _preferred_x64(kind, value)
-    if p is not None:
-        found[kind] = p
-
-
-def _registry_candidates(kind: str):
+def _registry_candidates(names: tuple[str, ...]):
     if os.name != 'nt':
         return
     try:
@@ -100,7 +76,7 @@ def _registry_candidates(kind: str):
         (winreg.HKEY_LOCAL_MACHINE, r'Software\Microsoft\Windows\CurrentVersion\App Paths'),
     )
     for hive, base in bases:
-        for name in TOOL_NAMES[kind]:
+        for name in names:
             try:
                 with winreg.OpenKey(hive, base + '\\' + name) as key:
                     yield winreg.QueryValueEx(key, None)[0]
@@ -185,22 +161,37 @@ def texconv_for_xlodgen(xlodgen_exe: str | Path | None) -> Path | None:
     return _preferred_x64('texconv', exe.parent / 'Edit Scripts' / 'Texconvx64.exe')
 
 
-def _discover_kind(kind: str, app_dir: Path, found: dict[str, Path]) -> None:
-    if kind in found:
-        return
+def _candidates(kind: str, app_dir: Path, names: tuple[str, ...]):
+    """Every place discovery looks, in order: environment variables, PATH, App Paths, then
+    the bounded scan (started only when the earlier places did not settle it)."""
     for env_name in ENV_NAMES[kind]:
-        _remember(found, kind, os.environ.get(env_name))
-    for exe_name in TOOL_NAMES[kind]:
-        _remember(found, kind, shutil.which(exe_name))
-    for value in _registry_candidates(kind) or ():
-        _remember(found, kind, value)
+        yield os.environ.get(env_name)
+    for exe_name in names:
+        yield shutil.which(exe_name)
+    yield from _registry_candidates(names)
+    for root, depth in _scan_roots(app_dir):
+        yield from _bounded_find(root, names, depth)
+
+
+def _discover_kind(kind: str, app_dir: Path, found: dict[str, Path]) -> None:
+    """The first tool with one of the kind's TOOL_NAMES; when there is none anywhere, the
+    first with one of its FALLBACK_NAMES."""
     if kind in found:
         return
-    for root, depth in _scan_roots(app_dir):
-        for candidate in _bounded_find(root, TOOL_NAMES[kind], depth):
-            _remember(found, kind, candidate)
-            if kind in found:
-                return
+    best = {name.lower() for name in TOOL_NAMES[kind]}
+    second = {name.lower() for name in FALLBACK_NAMES.get(kind, ())}
+    spare = None
+    for value in _candidates(kind, app_dir, TOOL_NAMES[kind] + FALLBACK_NAMES.get(kind, ())):
+        p = _valid_exe(value)
+        if p is None:
+            continue
+        if p.name.lower() in best:
+            found[kind] = p
+            return
+        if spare is None and p.name.lower() in second:
+            spare = p
+    if spare is not None:
+        found[kind] = spare
 
 
 def discover_tool_paths(app_dir: str | Path, existing: dict | None = None) -> dict[str, str]:
@@ -208,20 +199,20 @@ def discover_tool_paths(app_dir: str | Path, existing: dict | None = None) -> di
     existing = existing if isinstance(existing, dict) else {}
     found: dict[str, Path] = {}
 
-    # Keep every saved choice that still exists. A 32-bit name is upgraded to the x64
-    # executable beside it when there is one.
+    # Keep every saved choice that still exists, whatever its name.
     for kind in ('fo4edit', 'xlodgen'):
         _remember_choice(found, kind, existing.get(kind))
 
     _discover_kind('fo4edit', app_dir, found)
     _discover_kind('xlodgen', app_dir, found)
 
-    # An explicitly selected x64 texconv wins. Otherwise prefer xLODGen's bundled
+    # An explicitly selected texconv wins. Otherwise prefer xLODGen's bundled
     # copy, then fall back to normal x64 discovery.
     _remember_choice(found, 'texconv', existing.get('texconv'))
     if 'texconv' not in found:
         bundled = texconv_for_xlodgen(found.get('xlodgen'))
-        _remember(found, 'texconv', bundled)
+        if bundled is not None:
+            found['texconv'] = bundled
     _discover_kind('texconv', app_dir, found)
 
     return {kind: str(path) for kind, path in found.items()}
@@ -247,13 +238,15 @@ def update_settings_file(settings_file: str | Path, app_dir: str | Path) -> dict
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description='Discover 64-bit FO4Edit/xLODGen/texconv tools')
+    ap = argparse.ArgumentParser(description='Find FO4Edit/xEdit, xLODGen and texconv')
     ap.add_argument('--settings', required=True)
     ap.add_argument('--app-dir', default='.')
     args = ap.parse_args(argv)
     data = update_settings_file(args.settings, args.app_dir)
     for kind in ('fo4edit', 'xlodgen', 'texconv'):
-        print(f'  {kind}: {data.get(kind) or "not found"}')
+        path = data.get(kind) or ''
+        bits = ' (32-bit)' if Path(path).name.lower() in {n.lower() for n in FALLBACK_NAMES.get(kind, ())} else ''
+        print(f'  {kind}: {path or "not found"}{bits}')
     if data.get('texconv'):
         print(f'  texconv compression default: {"on" if data.get("use_texconv") else "off"}')
     return 0

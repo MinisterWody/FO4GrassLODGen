@@ -1,5 +1,5 @@
 """Brightness reference Calibrated: every grass type's gain matched to its full grass, grass to grass,
-looking toward the sun (calibration.py, 0.2.9.87), the parts of the full grass and the LOD as the
+looking toward the sun (calibration.py), the parts of the full grass and the LOD as the
 game draws them, and a build with it (which keeps the settings it is given)."""
 
 from dataclasses import replace
@@ -15,10 +15,15 @@ from fo4grasslod.geometry import CellProxyGeometry, ProxyShape
 from fo4grasslod.materials import MaterialRecord
 from fo4grasslod.pipeline import bake_runtime_textures, calibration_lines
 from fo4grasslod.source_nif import read_source_mesh
-from fo4grasslod.visual import VisualSettings
 
 from test_pipeline_bake import MODEL, small_view_raster  # noqa: F401  (autouse fixture)
 from test_texture_look import _look, _same, _staged, compressed  # noqa: F401  (fixture)
+import plain_look
+
+
+def calibrate(full, lod, *, lod_density=cal.LOD_DENSITY):
+    """The calibration of one grass type as the build runs it: measure, then solve."""
+    return cal.solve(cal.measure(full, lod, lod_density=lod_density), full.blade, lod.blade)
 
 
 def _linear(x):
@@ -44,11 +49,11 @@ def test_lod_material():
     mat = MaterialRecord(
         'm', 'bgsm', '', 'd.dds', 0.0, 0.0, 1.0, 1.0, 1.0, True, 128, True, False, False, backlight_power=0.4
     )
-    plain = cal.lod_material(VisualSettings(lod_specular=50.0), mat)
+    plain = cal.lod_material(plain_look.plain(lod_specular=50.0), mat)
     # without Light wrap: the build's own LOD shader and its smooth/spec maps
     assert (plain['spec_factor'], plain['gloss_factor'], plain['shared_gloss']) == (1.0, 1.0, None)
-    assert plain['cutoff'] == VisualSettings().alpha_threshold and plain['wrap'] == 0.0
-    wrapped = VisualSettings(light_wrap=100.0, game_gloss=True, backlight_reference='material')
+    assert plain['cutoff'] == plain_look.plain().alpha_threshold and plain['wrap'] == 0.0
+    wrapped = plain_look.plain(light_wrap=100.0, game_gloss=True, backlight_reference='material')
     got = cal.lod_material(wrapped, mat)
     # Light wrap: xLODGen keeps the proxies' shader with specular colour 0 and smoothness 80, and
     # every card samples the one shared smooth/spec map
@@ -218,7 +223,7 @@ def test_the_views_look_toward_the_sun_with_the_wind_across():
 
 
 def test_the_distances_and_views_keep_the_camera_heights():
-    # 0.2.9.88: the near full grass at 4,000 units and the LOD where it begins in game, 10,000
+    # the near full grass at 4,000 units and the LOD where it begins in game, 10,000
     assert (cal.FULL_GRASS_DISTANCE, cal.LOD_DISTANCE) == (4000.0, 10000.0)
     assert cal.CAMERA_HEIGHTS == pytest.approx((1834.4, 3464.1), abs=0.1)
     assert len(cal.VIEWS) == len(cal.CAMERA_HEIGHTS)
@@ -236,7 +241,7 @@ def _view_size(rows, top):
 
 def test_the_window_is_sampled():
     # More grass pixels in the window than are lit: the sample is drawn from the window's own pixels
-    # and spread over it (0.2.9.87 took the first pixels of the whole view: the far edge of the patch)
+    # and spread over it (not the first pixels of the whole view: the far edge of the patch)
     field = _Field([0.2, 0.2, 0.2], 1.0)
     pts, yaw, s = cal.placements()
     elev, _lod, cam, _sun = cal.views()[0]
@@ -317,7 +322,7 @@ def test_calibrate_matches_the_light_given_off():
     ao = cal.occlusion_ratio()
     assert ao == pytest.approx(gl.lighting_occlusion(4000.0) / gl.lighting_occlusion(10000.0))
     assert 0.7 < ao < 0.8
-    got = cal.calibrate(_Field((0.2, 0.25, 0.1), 1.0), _Field((0.1, 0.125, 0.05), 1.0))
+    got = calibrate(_Field((0.2, 0.25, 0.1), 1.0), _Field((0.1, 0.125, 0.05), 1.0))
     assert got.gain == pytest.approx(2.0 * ao, rel=1e-4) and got.note == ''
     assert got.cover_full == pytest.approx(1.0) and got.cover_lod == pytest.approx(1.0)
     assert set(got.to_dict()) == {
@@ -330,7 +335,7 @@ def test_calibrate_matches_the_light_given_off():
         'note',
     }
     assert got.luminance['full'] == pytest.approx(got.luminance['lod'] * 2.0 * ao, rel=1e-6)
-    again = cal.calibrate(_Field((0.2, 0.25, 0.1), 1.0), _Field((0.1, 0.125, 0.05), 1.0))
+    again = calibrate(_Field((0.2, 0.25, 0.1), 1.0), _Field((0.1, 0.125, 0.05), 1.0))
     assert again.gain == got.gain  # (the same for the same input)
 
 
@@ -339,19 +344,19 @@ def test_grass_is_matched_to_grass():
     ao = cal.occlusion_ratio()
     # The full grass covers half the window, its LOD all of it: what shows between the blades is
     # not compared, so the same grass needs no gain but the occlusion's
-    got = cal.calibrate(_Field(grass, 0.5), _Field(grass, 1.0))
+    got = calibrate(_Field(grass, 0.5), _Field(grass, 1.0))
     assert got.cover_full == pytest.approx(0.5, abs=0.01) and got.cover_lod == pytest.approx(1.0)
     assert got.gain == pytest.approx(ao, rel=1e-4)
-    half = cal.calibrate(_Field(grass, 0.5), _Field(np.multiply(grass, 0.5), 1.0))
+    half = calibrate(_Field(grass, 0.5), _Field(np.multiply(grass, 0.5), 1.0))
     assert half.gain == pytest.approx(2.0 * ao, rel=1e-4)
 
 
 def test_what_cannot_be_matched():
     grass = (0.15, 0.17, 0.08)
-    assert cal.calibrate(_Field(grass, 0.0), _Field(grass, 1.0)).to_dict()['note'] == 'no usable view'
-    dim = cal.calibrate(_Field(grass, 1.0), _Field((1e-4, 1e-4, 1e-4), 1.0))
+    assert calibrate(_Field(grass, 0.0), _Field(grass, 1.0)).to_dict()['note'] == 'no usable view'
+    dim = calibrate(_Field(grass, 1.0), _Field((1e-4, 1e-4, 1e-4), 1.0))
     assert (dim.gain, dim.note) == (cal.GAIN_RANGE[1], 'above the highest gain tried')
-    bright = cal.calibrate(_Field((1e-4, 1e-4, 1e-4), 1.0), _Field(grass, 1.0))
+    bright = calibrate(_Field((1e-4, 1e-4, 1e-4), 1.0), _Field(grass, 1.0))
     assert (bright.gain, bright.note) == (cal.GAIN_RANGE[0], 'below the lowest gain tried')
 
 
@@ -360,7 +365,7 @@ def test_what_cannot_be_matched():
 
 def test_a_calibrated_build(tmp_path, compressed):  # noqa: F811
     staged = _staged(tmp_path / 'stage')
-    look = VisualSettings(billboard_variants=2.0, brightness_reference='calibrated')
+    look = plain_look.plain(billboard_variants=2.0, brightness_reference='calibrated')
     # the source colour at the same settings: Calibrated colour keeps the ones it is given
     bake_runtime_textures(
         staged,
@@ -417,7 +422,7 @@ def test_a_grass_type_that_cannot_be_calibrated_keeps_its_source_colour(tmp_path
 
     monkeypatch.setattr(pipeline, '_calibrated_gain', broken)
     staged = _staged(tmp_path / 'stage')
-    look = VisualSettings(brightness_reference='calibrated')
+    look = plain_look.plain(brightness_reference='calibrated')
     _cards, results = bake_runtime_textures(
         staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, quality='high', visual=look, lod_grass_brightness=100.0
     )
@@ -444,10 +449,10 @@ def _bake(tmp_path, name, staged, look, detail):
 
 
 def test_the_calibration_measures_the_lod_the_settings_make(tmp_path, compressed):  # noqa: F811
-    # Calibrated colour keeps the light settings given (0.2.9.86 set its own): the LOD they make is
+    # Calibrated colour keeps the light settings given: the LOD they make is
     # what it matches, so other settings give another gain
     staged = _staged(tmp_path / 'stage')
-    look = VisualSettings(billboard_variants=2.0, brightness_reference='calibrated', backlight=100.0)
+    look = plain_look.plain(billboard_variants=2.0, brightness_reference='calibrated', backlight=100.0)
     bright = _bake(tmp_path, 'bright', staged, look, 1.0)
     dim = _bake(tmp_path, 'dim', staged, replace(look, backlight=10.0), 1.0)
     assert bright['note'] == dim['note'] == ''
@@ -457,7 +462,7 @@ def test_the_calibration_measures_the_lod_the_settings_make(tmp_path, compressed
 def test_lod_density_does_not_change_the_calibration(tmp_path, compressed):  # noqa: F811
     # LOD density is a performance setting: the brightness does not follow it
     staged = _staged(tmp_path / 'stage')
-    look = VisualSettings(billboard_variants=2.0, brightness_reference='calibrated')
+    look = plain_look.plain(billboard_variants=2.0, brightness_reference='calibrated')
     dense = _bake(tmp_path, 'dense', staged, replace(look, lod_density=100.0), 0.0)
     sparse = _bake(tmp_path, 'sparse', staged, replace(look, lod_density=40.0), 0.0)
     assert dense['gain'] == sparse['gain'] and dense['cover_lod'] == sparse['cover_lod']
@@ -469,7 +474,7 @@ def test_a_calibrated_build_keeps_the_settings_given(tmp_path, monkeypatch):
     from test_live_panels import _full_build
 
     told = []
-    look = VisualSettings(brightness_reference='calibrated', light_wrap=0.0, terrain_brightness=20.0)
+    look = plain_look.plain(brightness_reference='calibrated', light_wrap=0.0, terrain_brightness=20.0)
     summary, _events = _full_build(
         tmp_path / 'cal',
         monkeypatch,
@@ -481,3 +486,60 @@ def test_a_calibrated_build_keeps_the_settings_given(tmp_path, monkeypatch):
     assert not any(t.startswith('Calibrated colour sets') for t in told)
     saved = json.loads((tmp_path / 'cal' / 'out' / 'build_summary.json').read_text())
     assert 'calibrated_settings' not in saved and saved['detail_strength'] == 0.5
+
+
+def test_gains_are_worked_out_while_the_workers_are_free(tmp_path):
+    """With Build atlas and several workers the gains are worked out from the first renders on
+    (pipeline._SpareCalibrations) and the last stage takes them: the same files and gains as
+    working every one out there."""
+    from fo4grasslod import pipeline
+    from test_atlas import _two_models
+
+    staged = _two_models(tmp_path / 'stage')
+    look = plain_look.plain(billboard_variants=2.0, brightness_reference='calibrated', build_atlas=True)
+    taken = []
+
+    class Early(pipeline._SpareCalibrations):
+        def close(self):
+            with self.cond:  # (every gain handed out before the last stage)
+                while self.todo:
+                    self.cond.wait(0.05)
+            super().close()
+
+        def take(self, model):
+            got = super().take(model)
+            taken.append(got is not None)
+            return got
+
+    class Late(pipeline._SpareCalibrations):
+        def __init__(self, pool, tasks, *args):
+            super().__init__(pool, [], *args)
+
+    out = {}
+    for name, spare in (('early', Early), ('late', Late)):
+        old = pipeline._SpareCalibrations
+        pipeline._SpareCalibrations = spare
+        try:
+            timings: dict = {}
+            _cards, results = bake_runtime_textures(
+                staged,
+                tmp_path / 'stage',
+                tmp_path / name / 'rt',
+                workers=2,
+                quality='high',
+                visual=look,
+                lod_grass_brightness=100.0,
+                preview_root=tmp_path / name / 'pv',
+                timings=timings,
+            )
+        finally:
+            pipeline._SpareCalibrations = old
+        gains = {m: {k: v for k, v in b.calibration.items() if k != 'seconds'} for m, b in sorted(results.items())}
+        files = {p.relative_to(tmp_path / name): p.read_bytes() for p in (tmp_path / name).rglob('*') if p.is_file()}
+        out[name] = gains, files, timings
+    assert len(taken) == 2 and all(taken)
+    assert out['early'][0] == out['late'][0] and len(out['early'][0]) == 2
+    assert all(g['note'] == '' for g in out['early'][0].values())
+    assert out['early'][1].keys() == out['late'][1].keys() and out['early'][1] == out['late'][1]
+    for _gains, _files, timings in out.values():
+        assert timings['calibrate_tasks'] == 2.0  # (counted where they were worked out)

@@ -8,19 +8,19 @@ import pytest
 import fo4grasslod.pipeline as pipeline
 from fo4grasslod import visual
 from fo4grasslod.pipeline import bake_runtime_textures
-from fo4grasslod.visual import VisualSettings
 
 from test_pipeline_bake import MATERIAL, MODEL, _stage
+from plain_look import plain
 
 
 def test_render_scale_setting():
-    assert VisualSettings().render_scale == 'full' and VisualSettings().render_divisor == 1
+    assert plain().render_scale == 'full' and plain().render_divisor == 1
     assert visual.from_mapping({'render_scale': 'HALF'}, strict=True).render_divisor == 2
     assert visual.from_mapping({'render_scale': 'quarter'}, strict=True).render_divisor == 4
     assert visual.from_mapping({'render_scale': 'eighth'}, strict=False).render_scale == 'full'
     with pytest.raises(ValueError, match='Render scale'):
         visual.from_mapping({'render_scale': 'eighth'}, strict=True)
-    args = visual.cli_arguments(VisualSettings(render_scale='quarter'))
+    args = visual.cli_arguments(plain(render_scale='quarter'))
     assert args[args.index('--render-scale') + 1] == 'quarter'
     ap = argparse.ArgumentParser()
     visual.add_arguments(ap)
@@ -70,8 +70,10 @@ def test_bake_at_each_scale(tmp_path):
     out = {}
     for scale in (None, 'full', 'half', 'quarter'):
         root = tmp_path / str(scale)
-        look = VisualSettings() if scale is None else VisualSettings(render_scale=scale)
-        _cards, bakes = bake_runtime_textures(staged, tmp_path / 'stage', root, workers=1, visual=look)
+        look = plain() if scale is None else plain(render_scale=scale)
+        _cards, bakes = bake_runtime_textures(
+            staged, tmp_path / 'stage', root, workers=1, quality='medium', visual=look
+        )
         views = bakes[MODEL].views
         out[scale] = (_digest(root), [(v.canvas_width, v.canvas_height) for v in views], [v.raster_size for v in views])
     assert out['full'] == out[None]  # Full is the bake as it was

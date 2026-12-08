@@ -1,4 +1,4 @@
-"""Speed and memory work (group C of the 0.2.9.6 audit): same output, less time."""
+"""Speed and memory work: the same output, in less time."""
 
 import contextlib
 import os
@@ -21,7 +21,7 @@ from test_pipeline_bake import MODEL, _stage, small_view_raster  # noqa: F401  (
 
 
 def _loop_down2_rgba(img, threshold=128):
-    """The pre-0.2.9.9 per-texel reducer, kept here as the reference."""
+    """A per-texel reducer, the reference."""
     h, w, _ = img.shape
     nh = max(1, h // 2)
     nw = max(1, w // 2)
@@ -156,7 +156,7 @@ def test_proxy_nif_check_catches_damage_in_both_modes(monkeypatch):
             pipeline._check_proxy_nif(data, st.shape_count + 1, 'cell')
 
 
-# --- 0.2.9.20: the two-pass rasteriser gives the one-pass rasteriser's output ---------------
+# --- the two-pass rasteriser gives the one-pass rasteriser's output ----------------------
 
 
 @pytest.mark.parametrize(

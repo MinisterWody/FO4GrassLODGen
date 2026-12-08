@@ -25,7 +25,7 @@ from __future__ import annotations
 import os
 import threading
 import time
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 from . import archives
@@ -39,6 +39,9 @@ REPORT_NAME = 'parity_report.json'
 KINDS = {'.nif': 'meshes', '.bgsm': 'materials', '.bgem': 'materials', '.dds': 'textures'}
 PLUGIN_EXTENSIONS = ('.esm', '.esp', '.esl', '.esu')
 EXAMPLES = 10
+# Files the server copies at once (at most one per CPU). Reading a texture and inflating its
+# chunks is nearly all of a copy, and both let the other threads run meanwhile.
+COPY_THREADS = 8
 
 
 def kind_of(resource: str) -> str:
@@ -57,7 +60,6 @@ class ResourceServer:
 
     def __init__(self, containers: list[str], optional=(), use_rust: bool = True):
         self.index = archives.index_archives(list(containers), suffixes=(), optional=set(optional), use_rust=use_rust)
-        self.reader: archives.Reader | None = None
 
     def summary(self) -> dict:
         ix = self.index
@@ -80,25 +82,38 @@ class ResourceServer:
         return src, archives.Reader(src)
 
     def copy(self, resources: list[str], stage: str) -> tuple[list[str], list[str], list[str]]:
-        """Write each resource where xEdit's copy puts it; (copied, missing, through xEdit)."""
+        """Write each resource where xEdit's copy puts it; (copied, missing, through xEdit), each
+        in name order. Up to COPY_THREADS files at once, each thread with its own open archives."""
         resources = sorted({norm_asset(r) for r in resources if norm_asset(r)})
-        src, reader = self._source(resources)
-        copied, missing, through = [], [], []
+        src = self.resolve(resources)
+        todo = [i for i in range(len(resources)) if src.kind[i] != archives.THROUGH_XEDIT]
+        local = threading.local()
+        readers: list[archives.Reader] = []
+        lock = threading.Lock()
+
+        def one(i: int) -> bool:
+            reader = getattr(local, 'reader', None)
+            if reader is None:
+                reader = local.reader = archives.Reader(src)
+                with lock:
+                    readers.append(reader)
+            data = reader.read(i)
+            if data is None:
+                return False
+            p = staged_path(stage, resources[i])
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+            return True
+
         try:
-            for i, res in enumerate(resources):
-                if src.kind[i] == archives.THROUGH_XEDIT:
-                    through.append(res)
-                    continue
-                data = reader.read(i)
-                if data is None:
-                    missing.append(res)
-                    continue
-                p = staged_path(stage, res)
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_bytes(data)
-                copied.append(res)
+            with ThreadPoolExecutor(max(1, min(COPY_THREADS, os.cpu_count() or 1, len(todo)))) as ex:
+                got = list(ex.map(one, todo))
         finally:
-            reader.close()
+            for reader in readers:
+                reader.close()
+        copied = [resources[i] for i, ok in zip(todo, got) if ok]
+        missing = [resources[i] for i, ok in zip(todo, got) if not ok]
+        through = [res for i, res in enumerate(resources) if src.kind[i] == archives.THROUGH_XEDIT]
         return copied, missing, through
 
     def compare(self, resources: list[str], stage: str, copied: list[str]) -> list[tuple[str, str, str]]:

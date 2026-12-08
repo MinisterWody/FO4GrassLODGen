@@ -14,11 +14,11 @@ applies it afterwards, offline, to an existing cache:
    ``CellGeometry`` and ``PhysicsRaycast``);
 4. the cache files are rewritten without the blocked blades, in the layout the game reads.
 
-With ``sealed`` (0.2.9.78), the blades the test keeps also go when they stand in a space
+With ``sealed``, the blades the test keeps also go when they stand in a space
 shut off from the outside: inside a building that cannot be entered, or inside a rock (``sealed``).
 A space that reaches only the side of the cell's grid is tried again in a grid widened there
-over the neighbouring cell (0.2.9.80): a building or a rock wider than the narrow grid. With
-``hidden`` as well (0.2.9.81), a covered blade the sealed-space test leaves goes when it sees
+over the neighbouring cell: a building or a rock wider than the narrow grid. With
+``hidden`` as well, a covered blade the sealed-space test leaves goes when it sees
 almost none of the sky (``sealed``'s sky test): inside a building whose only way out bends, or
 in a rock hollow open only through slits.
 
@@ -78,18 +78,19 @@ SOURCES_NAME = '_FO4GrassLOD_cull_sources.pickle'
 PLACE_TILE = 256.0
 PLACES_PER_CELL = 20
 PLACES_KEPT = 100
+PLACE_KINDS = ('places', 'hidden_places', 'undecided_places')
 # A place is named after the mesh whose collision is first above most of up to PLACE_SAMPLES of
-# its blades, at least PLACE_ABOVE over a blade (0.2.9.81).
+# its blades, at least PLACE_ABOVE over a blade.
 PLACE_SAMPLES = 16
 PLACE_ABOVE = 16.0
 # instances per step when the candidates of the cells are worked out
 CANDIDATE_CHUNK = 100_000
-# Grass cache culling's levels (0.2.9.82), each removing what the one before does and more:
+# Grass cache culling's levels, each removing what the one before does and more:
 # light the grass test, medium also the sealed-space test, strong also its sky test.
 CULL_LEVELS = ('off', 'light', 'medium', 'strong')
 # decoded LAND records kept per worker (a widened grid reads up to 5 x 5)
 LANDS_KEPT = 100
-# The placements table the workers read the sealed-space test's meshes from (0.2.9.80): one
+# The placements table the workers read the sealed-space test's meshes from: one
 # .npy file per field, mapped by the workers.
 TABLE_FIELDS = ('base', 'position', 'rotation', 'scale', 'model', 'box_min', 'box_max')
 
@@ -264,14 +265,14 @@ class _Job:
     # the collision store's index parts (CollisionStore.publish): the models parsed once for
     # every worker
     store: tuple = ()
-    # The sealed-space test (0.2.9.78; None: not run): the placed meshes near the cell's widest
+    # The sealed-space test (None: not run): the placed meshes near the cell's widest
     # grid (sealed.WIDE_MARGIN on every side), as index above, and which of them the narrow
     # grid takes (sealed.SEAL_MARGIN). The worker reads their boxes, transforms and models from
     # the placements table (``table``, a folder of TABLE_FIELDS files; '' in one process: the
     # worker's own).
     seal_index: np.ndarray | None = None
     seal_near: np.ndarray | None = None
-    # with the sky test too (hidden grass, 0.2.9.81)
+    # with the sky test too (hidden grass)
     seal_sky: bool = False
     table: str = ''
     # (in the worker, from the table)
@@ -284,6 +285,9 @@ class _Job:
     seal_model: np.ndarray | None = None
     # the land of the cell and of the cells up to two out: ((dx, dy), grassgen.LandRef or None)
     lands: tuple = ()
+    # the fewest blades a place of each kind (sealed, hidden, undecided) needs to be named: fewer
+    # than the PLACES_KEPT with the most of the cells culled before has cannot be in the report
+    places_floor: tuple = (0, 0, 0)
 
 
 _W: dict = {}
@@ -402,7 +406,7 @@ def _read_model(index: int):
 
 
 def _models_of(model_index: np.ndarray) -> list:
-    """``_model`` of each of ``model_index``, looked up once per model (0.2.9.83)."""
+    """``_model`` of each of ``model_index``, looked up once per model."""
     uniq, inv = np.unique(np.asarray(model_index, np.int64), return_inverse=True)
     got = [_model(m) for m in uniq.tolist()]
     return [got[i] for i in inv.reshape(-1).tolist()]
@@ -435,7 +439,7 @@ def _handles(job: _Job, models: list, model_index=None) -> tuple[np.ndarray, lis
     """The Rust culling's handle of each candidate's model (-1 for none), and the handles made
     for this cell only (models the cache let go of while the cell's models were read).
     ``model_index``: the models' indices (``job.model`` when not given). Looked up once per
-    model (0.2.9.83). Raises rust.Unavailable."""
+    model. Raises rust.Unavailable."""
     if model_index is None:
         model_index = job.model
     if not len(models):
@@ -466,10 +470,9 @@ def _handles(job: _Job, models: list, model_index=None) -> tuple[np.ndarray, lis
 
 
 # ----------------------------------------------------------------------------- the collision store
-# Each cull worker used to decode every model its cells need, so a model was read and decoded
-# by most of the workers (the user's 0.2.9.68 build: 104,789 decodes of at most 15,841 models).
-# Now the models are decoded once, between the survey and the cull, by tasks spread over the
-# workers; each writes its models' arrays to a file of the store, and the cull workers map the
+# The models are decoded once, between the survey and the cull, by tasks spread over the
+# workers (each cull worker decoding every model its cells need would decode most models in
+# most workers); each writes its models' arrays to a file of the store, and the cull workers map the
 # files and use the arrays in place. The store lasts the build (the staging pool keeps it), so a
 # model another worldspace's culling decoded is not decoded again.
 
@@ -708,7 +711,7 @@ def _cull_rust(job: _Job, models: list, cast_groups: list) -> tuple[int, np.ndar
 
 def _ground(job: _Job, margins=seal.NARROW) -> np.ndarray:
     """The land heights of the cell's sealed-space grid with ``margins`` (sealed.ground_lattice),
-    from the LAND records of the cells it reaches: their heights alone (0.2.9.83), kept a while
+    from the LAND records of the cells it reaches: their heights alone, kept a while
     per worker with the normals the lattice makes from them."""
     from . import grassgen
 
@@ -890,7 +893,7 @@ def _seal_pass(job: _Job, subset: np.ndarray, points: np.ndarray, margins, colli
 
 
 def _seal_parts(timing: dict, info: dict) -> None:
-    """Add a Rust sealed-space test's parts to ``timing`` (0.2.9.83, every pass): seal_geometry,
+    """Add a Rust sealed-space test's parts to ``timing`` (every pass): seal_geometry,
     seal_grid (the grid and its pockets) and seal_sky (the sky test)."""
     if 'geometry_seconds' not in info:
         return  # (the Python reference)
@@ -967,7 +970,7 @@ def _above(job: _Job, points: np.ndarray, collides: np.ndarray | None, world: di
     """The base form of the placed mesh whose collision on the culling layers is the first
     above the most of up to PLACE_SAMPLES of ``points`` (blades of one place), at least
     PLACE_ABOVE over the blade; 0 when none is above any of them. A tie goes to the mesh that
-    comes first in seal_index. The meshes' triangles are tested all at once (0.2.9.83);
+    comes first in seal_index. The meshes' triangles are tested all at once;
     ``world`` keeps them placed for the cell's other places (``_flat_triangles`` per mesh)."""
     lo, hi = job.seal_box_min, job.seal_box_max
     if lo is None or not len(lo) or not len(points):
@@ -1010,15 +1013,17 @@ def _above(job: _Job, points: np.ndarray, collides: np.ndarray | None, world: di
     return int(job.seal_base[ks[int(np.argmax(counts))]])
 
 
-def _places(job: _Job, points: np.ndarray, collides: np.ndarray | None = None, world: dict | None = None) -> list[dict]:
+def _places(
+    job: _Job, points: np.ndarray, collides: np.ndarray | None = None, world: dict | None = None, floor: int = 0
+) -> list[dict]:
     """The cell's blades of one kind (sealed, hidden, undecided) as places: blades in PLACE_TILE
     tiles that touch (also across a corner) go together. Per place: blades, the centre (x, y),
-    the median z, and the base form of the mesh it is under (``_above``, 0.2.9.81) or, when no
+    the median z, and the base form of the mesh it is under (``_above``) or, when no
     collision is above it, of the smallest placed mesh whose bounds hold the centre (0 if none);
-    most blades first, at most PLACES_PER_CELL (only those are named, 0.2.9.83). ``collides``
-    (per seal instance): only those meshes name a place, the ones with collision on the culling
-    layers (0.2.9.79: not a map marker, an effect or a tree whose bounds happen to hold it).
-    ``world``: ``_above``'s placed triangles, kept for the cell's other places."""
+    most blades first, at most PLACES_PER_CELL and none with fewer than ``floor`` blades (only
+    those are named). ``collides`` (per seal instance): only those meshes name a place, the ones
+    with collision on the culling layers (not a map marker, an effect or a tree whose bounds
+    happen to hold it). ``world``: ``_above``'s placed triangles, kept for the cell's other places."""
     if not len(points):
         return []
     tile = np.floor(points[:, :2] / PLACE_TILE).astype(np.int64)
@@ -1045,7 +1050,7 @@ def _places(job: _Job, points: np.ndarray, collides: np.ndarray | None = None, w
     groups = np.unique(group)
     sizes = np.bincount(group)[groups].tolist()
     # most blades first, equal ones in the order of their groups; only the places kept are named
-    top = sorted(range(len(groups)), key=lambda q: -sizes[q])[:PLACES_PER_CELL]
+    top = [q for q in sorted(range(len(groups)), key=lambda q: -sizes[q])[:PLACES_PER_CELL] if sizes[q] >= floor]
     out = []
     lo, hi = job.seal_box_min, job.seal_box_max
     for q in top:
@@ -1120,8 +1125,8 @@ def _cull(job: _Job) -> dict:
                     k = int(np.flatnonzero(got[1] != owners)[0])
                     diff = f'cell {job.cell_x},{job.cell_y}: point {k} owner {owners[k]} / {got[1][k]}'
                 rust.tally('cull_cells', 'different' if diff else 'same', tp, tn, diff)
-    # the sealed-space test of the blades the grass test keeps (0.2.9.78), with the sky test
-    # when asked (0.2.9.81)
+    # the sealed-space test of the blades the grass test keeps, with the sky test
+    # when asked
     shut = hid = und = collides = None
     stats = {'widened': 0, 'widened_blades': 0, 'undecided': 0, 'hidden': 0}
     if job.seal_index is not None and cast_groups:
@@ -1151,8 +1156,8 @@ def _cull(job: _Job) -> dict:
         result['hidden_by_grass'] = {}
         t = time.perf_counter()
         world: dict = {}  # (_above's placed meshes, for all three)
-        for key, mask in (('places', shut), ('hidden_places', hid), ('undecided_places', und)):
-            result[key] = _places(job, every[mask], collides, world) if mask is not None and mask.any() else []
+        for key, mask, floor in zip(PLACE_KINDS, (shut, hid, und), job.places_floor):
+            result[key] = _places(job, every[mask], collides, world, floor) if mask is not None and mask.any() else []
         timing['places'] = time.perf_counter() - t
         result.update(stats)
     _W['problems'].clear()
@@ -1197,7 +1202,7 @@ def _cull(job: _Job) -> dict:
     os.replace(tmp, job.out_path)
     timing['write'] = time.perf_counter() - t
     result['bytes'] = len(data)
-    # the whole cell, with what the parts above leave out (0.2.9.83)
+    # the whole cell, with what the parts above leave out
     timing['busy'] = time.perf_counter() - t_busy
     result['timing'] = timing
     result['rust'] = rust.take()
@@ -1212,7 +1217,46 @@ def _job_meshes(job: _Job, placements) -> list[str]:
     return sorted({placements.models[i] for i in m.tolist()})
 
 
-def _as_ready(jobs, placements, ready, pool, phases, limit=None):
+class _Ended:
+    """The cells as their culling ends, in any order: the place floor (_Job.places_floor: the
+    PLACES_KEPT most blades of each kind of place so far) and the progress."""
+
+    def __init__(self, cells: int, progress=None):
+        import heapq
+
+        self._push = heapq.heappush
+        self._swap = heapq.heapreplace
+        self.cells = cells
+        self.progress = progress
+        self.count = self.culled = 0
+        self.best: list[list[int]] = [[] for _ in PLACE_KINDS]  # (min-heaps)
+
+    def floor(self) -> tuple:
+        return tuple(h[0] if len(h) == PLACES_KEPT else 0 for h in self.best)
+
+    def __call__(self, r: dict) -> None:
+        for heap, key in zip(self.best, PLACE_KINDS):
+            for place in r.get(key, ()):
+                if len(heap) < PLACES_KEPT:
+                    self._push(heap, place['blades'])
+                elif place['blades'] > heap[0]:
+                    self._swap(heap, place['blades'])
+        self.count += 1
+        self.culled += r['culled']
+        if self.progress and (self.count == self.cells or self.count % 100 == 0):
+            self.progress('cull', self.count, self.cells, self.culled)
+
+
+def _in_turn(jobs, ended: _Ended):
+    """The cull results of ``jobs`` in this process, in their order."""
+    for job in jobs:
+        job.places_floor = ended.floor()
+        r = _cull(job)
+        ended(r)
+        yield r
+
+
+def _as_ready(jobs, placements, ready, pool, phases, ended: _Ended, limit=None):
     """The cull results of ``jobs`` in their order, each job started once ``ready`` says the
     meshes it needs are there; at most ``limit`` running at once."""
     from collections import deque
@@ -1224,11 +1268,20 @@ def _as_ready(jobs, placements, ready, pool, phases, limit=None):
             t = time.perf_counter()
             ready(_job_meshes(job, placements))
             waited += time.perf_counter() - t
-            yield _cull(job)
+            job.places_floor = ended.floor()
+            r = _cull(job)
+            ended(r)
+            yield r
         phases['waiting_for_meshes'] = round(waited, 2)
         return
     running: deque = deque()
     active: set = set()
+
+    def out(f):
+        r = f.result()
+        ended(r)
+        return r
+
     for job in jobs:
         t = time.perf_counter()
         ready(_job_meshes(job, placements))
@@ -1237,44 +1290,55 @@ def _as_ready(jobs, placements, ready, pool, phases, limit=None):
             done, _ = wait(active, return_when=FIRST_COMPLETED)
             active -= done
             while running and running[0].done():
-                yield running.popleft().result()
+                yield out(running.popleft())
+        job.places_floor = ended.floor()
         f = pool.submit(_cull, job)
         running.append(f)
         if limit:
             active.add(f)
         while running and running[0].done():
-            yield running.popleft().result()
+            yield out(running.popleft())
     phases['waiting_for_meshes'] = round(waited, 2)
     while running:
-        yield running.popleft().result()
+        yield out(running.popleft())
 
 
-def _bounded(pool, fn, jobs, limit):
-    """``pool.map(fn, jobs)`` with at most ``limit`` tasks running at once."""
-    from collections import deque
+def _heaviest_first(pool, fn, jobs, weights, limit: int, ended: _Ended):
+    """``fn(job)`` of every job on ``pool``, the heaviest (``weights``) handed out first, at most
+    ``limit`` at once, each with the place floor when it is handed out: the last cells do not
+    leave most workers waiting for a few. The results come in the jobs' order (the report adds
+    them up in it); ``ended`` gets each as it ends."""
     from concurrent.futures import FIRST_COMPLETED, wait
 
-    running: deque = deque()
+    order = sorted(range(len(jobs)), key=lambda i: (-weights[i], i))
+    futures: dict = {}
     active: set = set()
-    for job in jobs:
-        while len(active) >= limit:
+    at = 0
+    for i in range(len(jobs)):
+        while i not in futures or not futures[i].done():
+            while at < len(order) and len(active) < limit:
+                job = jobs[order[at]]
+                job.places_floor = ended.floor()
+                futures[order[at]] = f = pool.submit(fn, job)
+                active.add(f)
+                at += 1
             done, _ = wait(active, return_when=FIRST_COMPLETED)
             active -= done
-            while running and running[0].done():
-                yield running.popleft().result()
-        f = pool.submit(fn, job)
-        running.append(f)
-        active.add(f)
-        while running and running[0].done():
-            yield running.popleft().result()
-    while running:
-        yield running.popleft().result()
+            for f in done:
+                if f.exception() is None:
+                    ended(f.result())
+        f = futures.pop(i)
+        if f in active:  # (ended before it was waited for)
+            active.discard(f)
+            if f.exception() is None:
+                ended(f.result())
+        yield f.result()
 
 
 # ----------------------------------------------------------------------------- orchestration
 @dataclass(slots=True)
 class CullReport:
-    # the level it ran at (0.2.9.82): light, medium or strong (cull_level)
+    # the level it ran at: light, medium or strong (cull_level)
     level: str = 'light'
     settings: dict = field(default_factory=dict)
     cells: int = 0
@@ -1300,10 +1364,10 @@ class CullReport:
     # where the collision meshes came from: read from the archives (checked against
     # xEdit) or copied through xEdit, and why
     mesh_reader: dict = field(default_factory=dict)
-    # The sealed-space test (0.2.9.78; empty when off): 'blades' it removed (they are in
+    # The sealed-space test (empty when off): 'blades' it removed (they are in
     # 'culled' too), 'cells' it changed, 'by_grass' and the 'places' with the most blades
-    # (in the saved report with their console commands, 0.2.9.79); with the sky test
-    # ('hidden_grass', 0.2.9.81) the 'hidden' blades (also in 'culled'), 'hidden_by_grass' and
+    # (in the saved report with their console commands); with the sky test
+    # ('hidden_grass') the 'hidden' blades (also in 'culled'), 'hidden_by_grass' and
     # 'hidden_places'; the places of the blades still 'undecided' (kept), 'undecided_places'.
     sealed: dict = field(default_factory=dict)
 
@@ -1337,7 +1401,7 @@ def _cell_candidates(
     idx = np.flatnonzero(ok)
     span = int(cx.max() - cx.min() + 1)
     # (instance, cell) pairs, made a part of the instances at a time: the sealed-space test's
-    # widest grid gives each instance about nine cells (0.2.9.80)
+    # widest grid gives each instance about nine cells
     keys, insts = [], []
     for a in range(0, len(idx), CANDIDATE_CHUNK):
         part = idx[a : a + CANDIDATE_CHUNK]
@@ -1523,13 +1587,17 @@ def cull_cache(
         # ---- phase 1: which objects come near grass
         results = pool.map(_survey, jobs, chunksize=8) if pool else map(_survey, jobs)
         needed: set[int] = set()
+        weights = []  # how much work a cell's culling is, about: its blades by the meshes near them
         for i, (job, (_x, _y, blades, kept)) in enumerate(zip(jobs, results), 1):
             report.blades += blades
             job.index = job.index[kept]
             job.box_min = job.box_max = np.empty((0, 3))
             needed.update(np.unique(placements.model[job.index]).tolist())
+            near = len(job.index)
             if job.seal_index is not None:
                 needed.update(np.unique(placements.model[job.seal_index]).tolist())
+                near += len(job.seal_index)
+            weights.append(blades * (1 + near))
             if progress and (i == len(jobs) or i % 200 == 0):
                 progress('survey', i, len(jobs), 0)
         report.candidate_instances = int(sum(len(j.index) for j in jobs))
@@ -1557,8 +1625,8 @@ def cull_cache(
                 pickle.dump(src, f, protocol=pickle.HIGHEST_PROTOCOL)
             if pool is None:
                 _use_sources(saved)
-        # ---- the collision store: each model decoded once for every worker (0.2.9.73); the
-        # workers load each part of its index once (0.2.9.74)
+        # ---- the collision store: each model decoded once for every worker; the
+        # workers load each part of its index once
         store_parts: tuple = ()
         if pool is not None and needed:
             store = getattr(pool_given, 'collision_store', None)
@@ -1584,8 +1652,8 @@ def cull_cache(
                     rust.merge(r.get('rust'))
             report.models_decoded = len(todo)
             store_parts = store.publish()
-        # the placements table the workers read the sealed-space test's meshes from (0.2.9.80;
-        # in the staging pool's folder, which goes with the pool, or a folder of our own)
+        # the placements table the workers read the sealed-space test's meshes from (in the
+        # staging pool's folder, which goes with the pool, or a folder of our own)
         if sealed and pool is not None:
             import tempfile
 
@@ -1605,15 +1673,18 @@ def cull_cache(
             job.rotation = placements.rotation[i]
             job.scale = placements.scale[i]
             job.model = placements.model[i]
-        if ready is None and limit:
-            results = _bounded(pool, _cull, jobs, limit)
-        elif ready is None:
-            results = pool.map(_cull, jobs, chunksize=4) if pool else map(_cull, jobs)
+        ended = _Ended(len(jobs), progress)
+        if ready is not None:
+            # (in the cells' order: the meshes xEdit copies come in it)
+            results = _as_ready(jobs, placements, ready, pool, phases, ended, limit)
+        elif pool is None:
+            results = _in_turn(jobs, ended)
         else:
-            results = _as_ready(jobs, placements, ready, pool, phases, limit)
+            width = pool_given.workers if pool_given is not None else min(workers, len(jobs))
+            results = _heaviest_first(pool, _cull, jobs, weights, limit or 2 * width, ended)
         problems: dict[str, str] = {}
         worked: dict[str, float] = {}
-        for i, r in enumerate(results, 1):
+        for r in results:
             report.culled += r['culled']
             report.cells_changed += 1 if r['culled'] else 0
             for form, c in r['by_grass'].items():
@@ -1631,7 +1702,7 @@ def cull_cache(
                 for key, got in (('by_grass', r['sealed_by_grass']), ('hidden_by_grass', r['hidden_by_grass'])):
                     for form, c in got.items():
                         sealed_sums[key][form] = sealed_sums[key].get(form, 0) + c
-                for key in ('places', 'hidden_places', 'undecided_places'):
+                for key in PLACE_KINDS:
                     for place in r[key]:
                         place['cell'] = list(r['cell'])
                     sealed_sums[key] = sorted(sealed_sums[key] + r[key], key=lambda d: -d['blades'])[:PLACES_KEPT]
@@ -1639,8 +1710,6 @@ def cull_cache(
             rust.merge(r.get('rust'))
             for name, sec in r.get('timing', {}).items():
                 worked[name] = worked.get(name, 0.0) + sec
-            if progress and (i == len(jobs) or i % 100 == 0):
-                progress('cull', i, len(jobs), report.culled)
         lap('cull')
         for name, sec in worked.items():
             phases[name] = round(sec, 2)
@@ -1718,7 +1787,7 @@ def write_report(
     }
     if report.sealed:
         # (the help on the teleports comes before the places)
-        lists = ('places', 'hidden_places', 'undecided_places')
+        lists = PLACE_KINDS
         d['sealed'] = {k: v for k, v in report.sealed.items() if k not in lists}
         for key in ('by_grass', 'hidden_by_grass'):
             if key in report.sealed:

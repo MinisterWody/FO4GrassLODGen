@@ -47,7 +47,7 @@ class GidDiscovery:
 
 # Names match *.gid and sort as paths do: without case on Windows (as pathlib)
 _CASELESS = os.name == 'nt'
-# How long the cache folders' listings took, over all threads (0.2.9.76: in build_summary.json)
+# How long the cache folders' listings took, over all threads (in build_summary.json)
 _LISTED = {'calls': 0, 'seconds': 0.0}
 _LISTED_LOCK = threading.Lock()
 
@@ -65,7 +65,7 @@ def _gid_entries(root: Path):
     """The directory entry of every file named *.gid under ``root``, in the order of
     ``sorted(root.rglob('*.gid'))`` (each folder's entries by name, the names compared as paths
     compare them, a subfolder's files where its name falls). The listings tell which entries are
-    files: ``Path.is_file()`` is a stat of each, on Windows an open of the file (0.2.9.76: about
+    files: ``Path.is_file()`` is a stat of each, on Windows an open of the file (about
     60 us each on a user's PC; the cache folders hold thousands of files and are listed many times
     in a build). Subfolders that are links are not entered, and those that cannot be read are
     skipped, as rglob does."""
@@ -94,8 +94,8 @@ def _gid_entries(root: Path):
 
 
 def discover_gid_worlds(root: str | Path, worldspaces) -> dict[str, GidDiscovery]:
-    """``discover_gid_files(root, w)`` for each of ``worldspaces``, from one listing of the folder
-    (0.2.9.76): keyed by the names as given."""
+    """``discover_gid_files(root, w)`` for each of ``worldspaces``, from one listing of the folder,
+    keyed by the names as given."""
     t = time.perf_counter()
     root = Path(root)
     names = list(dict.fromkeys(worldspaces))

@@ -1,4 +1,4 @@
-"""Normal map filtering (0.2.9.89): the normal maps' mip levels with the sideways tilt averaged
+"""Normal map filtering: the normal maps' mip levels with the sideways tilt averaged
 without left and right cancelling (normalmap._smooth_chain, its Rust twin and the WebUI's copy)."""
 
 import argparse
@@ -9,10 +9,10 @@ import pytest
 from fo4grasslod import atlas, calibration, canvas_opt, dds, normalmap, rust, visual
 from fo4grasslod.dds import bleed_rgb
 from fo4grasslod.pipeline import bake_runtime_textures
-from fo4grasslod.visual import VisualSettings
 
 from test_atlas import _two_models
 from test_pipeline_bake import _stage, small_view_raster  # noqa: F401  (autouse fixture)
+from plain_look import plain
 
 LOOK = dict(billboard_variants=2.0)
 
@@ -37,7 +37,7 @@ def _unit(rng, h, w, flat_share=0.0):
 
 def test_left_and_right_do_not_cancel():
     # Blades leaning left and right in turn, 0.6 to the side: the plain average faces the viewer,
-    # the 0.2.9.88 rule points along the card (the length kept), the smooth one keeps the tilt.
+    # the plain rule points along the card (the length kept), the smooth one keeps the tilt.
     a = np.where(np.arange(16) % 2 == 0, 0.6, -0.6) * np.ones((8, 1))
     base = normalmap.encode(a, np.zeros_like(a))
     for level in normalmap.mip_chain(base, smooth=True)[1:]:
@@ -75,7 +75,7 @@ def test_the_rule_by_the_numbers():
     v /= np.linalg.norm(v)
     got = normalmap.mip_chain(base, smooth=True)[1][0, 0]
     assert tuple(got[:2]) == tuple(normalmap.encode(np.array(v[0]), np.array(v[1]))[:2])
-    # off: the 0.2.9.88 rule, unchanged
+    # off: the plain rule
     assert all(np.array_equal(x, y) for x, y in zip(normalmap.mip_chain(base), normalmap._mip_chain(base)))
 
 
@@ -104,7 +104,7 @@ def test_the_rust_twin_is_the_python(fresh_rust):
         with rust.python_only():
             want = normalmap._smooth_chain(img)
         assert len(got) == len(want) and all(np.array_equal(x, y) for x, y in zip(got, want)), (case, h, w, c)
-    # in check mode the part is tallied apart from the 0.2.9.88 rule's
+    # in check mode the part is tallied apart from the plain rule's
     rust.configure('check')
     rust.parity_reset()
     normalmap.mip_chain(_unit(rng, 64, 64), smooth=True)
@@ -114,8 +114,8 @@ def test_the_rust_twin_is_the_python(fresh_rust):
 
 
 def test_the_setting():
-    assert VisualSettings().smooth_distant_normals is False  # the plain pipeline default: 0.2.9.88's mips
-    assert visual.shipped().smooth_distant_normals is True  # a new build's
+    assert plain().smooth_distant_normals is False  # (the plain look: Normal map filtering off)
+    assert visual.VisualSettings().smooth_distant_normals is True  # a new build's
     assert 'smooth_distant_normals' in visual.SWITCHES
     assert visual.BY_NAME['smooth_distant_normals'].label == 'Normal map filtering'
     assert visual.from_mapping({'smooth_distant_normals': 'false'}, strict=True).smooth_distant_normals is False
@@ -129,8 +129,8 @@ def test_the_setting():
     assert visual.from_args(ap.parse_args(visual.cli_arguments(v))) == v
     # the calibration's LOD cards take their mips the same way
     mat = type('M', (), dict(backlight_power=0.5, subsurface_rolloff=0.0, subsurface=False))()
-    assert calibration.lod_material(VisualSettings(), mat)['smooth_normals'] is False
-    assert calibration.lod_material(visual.shipped(), mat)['smooth_normals'] is True
+    assert calibration.lod_material(plain(), mat)['smooth_normals'] is False
+    assert calibration.lod_material(visual.VisualSettings(), mat)['smooth_normals'] is True
 
 
 def _captured(monkeypatch):
@@ -153,7 +153,7 @@ def test_a_build_writes_the_chosen_levels(tmp_path, monkeypatch):
     got = {}
     for smooth in (False, True):
         written.clear()
-        look = VisualSettings(
+        look = plain(
             **LOOK, normal_bake='off', normal_map='detail', normal_map_strength=400.0, smooth_distant_normals=smooth
         )
         bake_runtime_textures(
@@ -179,7 +179,7 @@ def test_the_atlas_takes_the_chosen_levels(tmp_path, monkeypatch):
     for smooth in (False, True):
         written.clear()
         info = {}
-        look = VisualSettings(**LOOK, build_atlas=True, normal_map='detail', smooth_distant_normals=smooth)
+        look = plain(**LOOK, build_atlas=True, normal_map='detail', smooth_distant_normals=smooth)
         bake_runtime_textures(
             staged,
             tmp_path / 'stage',
@@ -191,7 +191,7 @@ def test_the_atlas_takes_the_chosen_levels(tmp_path, monkeypatch):
             atlas_info=info,
         )
         assert info['built']
-        out[smooth] = written['commonwealth.grass_n.dds']
+        out[smooth] = written['Commonwealth.Grass_n.dds']
     assert np.array_equal(out[False][0], out[True][0])
     assert not np.array_equal(out[False][3], out[True][3])
     # below the textures' own levels the whole atlas is reduced by the same rule

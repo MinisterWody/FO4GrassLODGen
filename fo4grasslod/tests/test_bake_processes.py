@@ -11,10 +11,10 @@ import pytest
 import fo4grasslod.pipeline as pipeline
 from fo4grasslod import texconv
 from fo4grasslod.pipeline import bake_runtime_textures
-from fo4grasslod.visual import VisualSettings
 
 import bc7_standin
 from test_pipeline_bake import MATERIAL, MODEL, TEST_RASTER, _stage, small_view_raster  # noqa: F401  (autouse fixture)
+from plain_look import plain
 
 pytestmark = pytest.mark.real_processes
 
@@ -28,7 +28,7 @@ def _three_models(tmp_path):
         r'landscape\grass\wide01.nif': wide,
         r'landscape\grass\deep01.nif': deep,
     }
-    # (Auto billboard variants gives extra variants in this order)
+    # (the billboard variants fill gives extra variants in this order)
     staged.placements = {r'landscape\grass\deep01.nif': 900, MODEL.lower(): 500, r'landscape\grass\wide01.nif': 100}
     return staged
 
@@ -40,12 +40,12 @@ def _files(root):
 @pytest.mark.parametrize(
     'quality, look',
     [
-        ('ultra', VisualSettings(billboard_variants=4.0)),
-        ('high', VisualSettings(billboard_variants=3.0, card_trim='strong', build_atlas=True, normal_map='both')),
-        ('medium', VisualSettings(billboard_variants=2.0, normal_map='detail')),
-        ('low', VisualSettings(billboard_variants=1.0, card_trim='off')),
-        # Auto billboard variants: two stages, the first variations rendered before the rest
-        ('high', VisualSettings(variants_auto=True, build_atlas=True, normal_map='detail', card_trim='strong')),
+        ('ultra', plain(billboard_variants=4.0)),
+        ('high', plain(billboard_variants=3.0, card_trim='strong', build_atlas=True, normal_map='both')),
+        ('medium', plain(billboard_variants=2.0, normal_map='detail')),
+        ('low', plain(billboard_variants=1.0, card_trim='off')),
+        # Build atlas: two stages, the minimum rendered before the rest
+        ('high', plain(build_atlas=True, normal_map='detail', card_trim='strong')),
     ],
 )
 def test_processes_bake_what_one_worker_bakes(tmp_path, quality, look):
@@ -118,7 +118,7 @@ def test_a_model_that_fails_in_a_worker_is_left_out(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='the stand-in is a Python script, not an .exe')
-@pytest.mark.parametrize('look', [VisualSettings(billboard_variants=2.0, card_trim='strong'), None])
+@pytest.mark.parametrize('look', [plain(billboard_variants=2.0, card_trim='strong'), None])
 def test_texture_writes_in_workers_report_their_rust_parts(tmp_path, monkeypatch, look):
     """A texture write's Rust parts (its mip chains, and the block reuse when the BC7
     check writes it again) are counted in the build's report when a worker did them; before,
@@ -129,7 +129,7 @@ def test_texture_writes_in_workers_report_their_rust_parts(tmp_path, monkeypatch
         pytest.skip('the Rust library is not built here')
     exe, _log = bc7_standin.install(tmp_path, monkeypatch, 24)  # (brings texels back: rounds again)
     staged = _three_models(tmp_path)
-    look = look or VisualSettings(variants_auto=True, build_atlas=True, normal_map='detail', card_trim='strong')
+    look = look or plain(build_atlas=True, normal_map='detail', card_trim='strong')
     files = {}
     for mode in ('check', 'on'):
         rust.configure(mode)

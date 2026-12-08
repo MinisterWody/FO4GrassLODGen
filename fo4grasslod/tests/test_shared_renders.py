@@ -1,4 +1,4 @@
-"""A build of several worldspaces renders each grass model once (0.2.9.93): the renders and the
+"""A build of several worldspaces renders each grass model once: the renders and the
 brightness calibration's views of a model are kept for the later worldspaces that bake it with the
 same terrain shading, and every file is the same as rendering again. And the WebUI's Mesh
 statistics at the end of a build: each model's meshes once, the triangles of LOD4 and LOD8
@@ -16,9 +16,10 @@ import pytest
 from fo4grasslod import calibration as cal
 from fo4grasslod import naming, pipeline
 from fo4grasslod.terrain import TerrainBrightness
-from fo4grasslod.visual import VisualSettings
 
+from test_calibration import calibrate
 from test_pipeline_bake import small_view_raster  # noqa: F401  (autouse fixture)
+from plain_look import plain
 
 WORLDS = ('Commonwealth', 'DLC03FarHarbor')
 
@@ -57,7 +58,7 @@ def test_a_model_of_two_worldspaces_is_rendered_once(tmp_path, monkeypatch, work
         return got
 
     monkeypatch.setattr(pipeline._SharedRenders, 'plan', classmethod(plan))
-    look = VisualSettings(brightness_reference='calibrated', billboard_variants=2.0, build_atlas=atlas)
+    look = plain(brightness_reference='calibrated', billboard_variants=2.0, build_atlas=atlas)
     alone, out0 = _two_world_build(tmp_path / 'alone', monkeypatch, WORLDS, workers=workers, visual=look)
     sharing[0] = True
     said: list = []
@@ -74,6 +75,8 @@ def test_a_model_of_two_worldspaces_is_rendered_once(tmp_path, monkeypatch, work
     reused = [t for t in said if 'from the worldspaces before' in t]
     assert len(reused) == 1 and reused[0].startswith('Far Harbor: Reused ')
     assert reused[0].endswith('(and the brightness calibration views of 1)'), reused[0]
+    kept = [t for t in said if 'kept for the later worldspaces' in t]
+    assert len(kept) == 1 and kept[0].endswith('GB in Output\\_staging, now removed'), kept
     fh = {e['worldspace']: e for e in shared.worldspaces}['DLC03FarHarbor']['timings']
     assert fh['billboards_shared_models'] == 1 and fh['billboards_shared_calibrations'] == 1
     assert fh['billboards_shared_renders'] >= 2
@@ -170,7 +173,7 @@ def test_a_render_that_cannot_be_read_is_made_again(tmp_path):
 def test_a_build_whose_kept_renders_cannot_be_read_renders_them_again(tmp_path, monkeypatch, workers):
     from test_worldspaces import _two_world_build
 
-    look = VisualSettings(brightness_reference='calibrated', billboard_variants=2.0, build_atlas=True)
+    look = plain(brightness_reference='calibrated', billboard_variants=2.0, build_atlas=True)
     real = pipeline._SharedRenders.plan.__func__
     sharing = [False]
     monkeypatch.setattr(
@@ -208,7 +211,7 @@ def test_a_planned_build_shares_only_what_two_worldspaces_have():
         'C': SimpleNamespace(placements={'m1': 7, 'm2': 1}, brightness={}, densest_cells={}),
     }
     staged = StagedAssets(meshes, {}, {}, (), worlds=worlds)
-    look = VisualSettings()
+    look = plain()
     # (worldspaces of a model each: nothing to share)
     assert pipeline._SharedRenders.plan('x', staged, ['A', 'B'], look) is None
     share = pipeline._SharedRenders.plan('x', staged, ['A', 'B', 'C'], look)
@@ -236,7 +239,7 @@ def test_mesh_statistics_count_each_model_once_and_every_lod_level():
 
 
 class _Flat:
-    """calibrate()'s full grass or LOD: the whole view, flat, with one albedo (test_calibration._Field)."""
+    """The calibration's full grass or LOD: the whole view, flat, with one albedo (test_calibration._Field)."""
 
     def __init__(self, albedo, blade=1.0):
         self.albedo, self.blade = np.asarray(albedo), blade
@@ -265,7 +268,7 @@ def test_calibration_views_drawn_once_give_each_blade_brightness_its_gain():
     measured = cal.measure(_Flat(grass), _Flat(lod32))
     for blade, lod_blade in ((1.0, 1.0), (0.53, 1.0), (0.78, 0.7634), (1.4, 1.2)):
         once = cal.solve(measured, blade, lod_blade)
-        again = cal.calibrate(_Flat(grass, blade), _Flat(lod32, lod_blade))
+        again = calibrate(_Flat(grass, blade), _Flat(lod32, lod_blade))
         assert (once.gain, once.luminance, once.cover_full, once.blade_factor) == (
             again.gain,
             again.luminance,

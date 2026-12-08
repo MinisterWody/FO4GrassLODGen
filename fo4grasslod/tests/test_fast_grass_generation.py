@@ -1,4 +1,4 @@
-"""Speed work: the faster grass cache generation gives the cache 0.2.9.35 gave."""
+"""The fast grass cache generation gives the cache the plain generator below gives."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from fo4grasslod import grassgen as G
+import reference_grassgen as R
 
 import test_grassgen as TG
 
@@ -22,15 +23,15 @@ def plugins(tmp_path):
     return d
 
 
-# ------------------------------------------------------------------ the 0.2.9.35 generator, kept as the reference
+# ------------------------------------------------------------------ the plain generator, the reference
 def _ref_sample_land(land, cx: int, cy: int, x: float, y: float):
     """Height on the land triangle (checkerboard diagonals); normal and colour of its nearest vertex."""
     lx, ly = x - cx * G.CELL, y - cy * G.CELL
     if not (0 <= lx <= G.CELL and 0 <= ly <= G.CELL):
         return None
-    qx, qy = G._cell_index(lx, 2048), G._cell_index(ly, 2048)
+    qx, qy = R._cell_index(lx, 2048), R._cell_index(ly, 2048)
     ux, uy = lx - qx * 2048, ly - qy * 2048
-    ix, iy = G._cell_index(ux, 128), G._cell_index(uy, 128)
+    ix, iy = R._cell_index(ux, 128), R._cell_index(uy, 128)
     px, py = ux - ix * 128, uy - iy * 128
     v = iy * G.QUAD_VERTS + ix
     if ((ix + iy) & 1) == 0:
@@ -111,7 +112,7 @@ def _ref_generate_cell(cx, cy, land, ltex, grass, water, st):
                 vc, vr = col + (16 if q & 1 else 0), row + (16 if q & 2 else 0)
                 ox = cx * G.CELL + vc * 128 - G.PATCH_HALF
                 oy = cy * G.CELL + vr * 128 - G.PATCH_HALF
-                for g, w in G.patch_grass_types(land, q, idx, ltex, grass, st):
+                for g, w in R.patch_grass_types(land, q, idx, ltex, grass, st):
                     out = groups.setdefault(g.form_id, (g, [[], [], [], []]))[1][q]
                     N = min(
                         int(G.PATCH / g.position_range) if g.position_range > 0 else 0,
@@ -144,12 +145,12 @@ def _ref_generate_cell(cx, cy, land, ltex, grass, water, st):
                             counter += 1
                             y = (G.TABLE[counter & 0x1FF] * 2 - 1) * h + (oy + step * G._f32(j + 0.5)) - by0
                             counter += 1
-                            xr, yr = G._half(x), G._half(y)
+                            xr, yr = R._half(x), R._half(y)
                             s = _ref_sample_land(land, cx, cy, xr + bx0, yr + by0)
                             if s is None:
                                 continue
                             z, n, colr = s
-                            if not G._water_ok(g, z, water) or not (cmin <= n[2] <= cmax):
+                            if not R._water_ok(g, z, water) or not (cmin <= n[2] <= cmax):
                                 continue
                             lum = colr[0] * 0.31 + colr[1] * 0.37 + colr[2] * 0.32
                             r = G.TABLE[counter & 0x1FF]

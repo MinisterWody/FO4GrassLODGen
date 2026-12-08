@@ -19,10 +19,10 @@ from fo4grasslod.dds import decode_dds_level
 from fo4grasslod.naming import runtime_texture_path
 from fo4grasslod.pipeline import bake_runtime_textures
 from fo4grasslod.source_nif import SourceMesh
-from fo4grasslod.visual import VisualSettings
 
-from test_normal_map import _B, _N, _T, _random_card_normal, _Whole
+from test_normal_map import _B, _N, _T, _random_card_normal, _Whole, game_normal
 from test_pipeline_bake import MATERIAL, MODEL, _stage, small_view_raster  # noqa: F401  (autouse fixture)
+from plain_look import plain
 
 
 def _plane(normal, width=80.0, height=60.0, centre=(0.0, 0.0)):
@@ -100,7 +100,7 @@ def test_each_arm_gets_the_blades_that_face_its_way():
 
 
 def test_settings():
-    v = VisualSettings()
+    v = plain()
     assert v.sort_blades is False and v.normal_map_strength == 100.0
     on = visual.from_mapping({'sort_blades': 'true', 'normal_map_strength': '400'}, strict=True)
     assert on.sort_blades is True and on.normal_map_strength == 400.0
@@ -119,7 +119,7 @@ def test_map_strength_above_100_turns_further_from_the_face():
         full = normalmap.relative_map(mode, card, _Whole(), 1.0, plain=True)
 
         def turn(rgb):
-            return np.degrees(np.arccos(np.clip(normalmap.game_normal(rgb, _T, _B, _N, 1) @ _N, -1, 1)))
+            return np.degrees(np.arccos(np.clip(game_normal(rgb, _T, _B, _N, 1) @ _N, -1, 1)))
 
         four = normalmap.relative_map(mode, card, _Whole(), 4.0, plain=True)
         more = normalmap.relative_map(mode, card, _Whole(), 9.0, plain=True)
@@ -181,8 +181,8 @@ def test_a_build_with_sorted_blades(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, 'rasterize_material_maps', spy)
     events = {}
     for name, look in (
-        ('off', VisualSettings(normal_bake='off', billboard_variants=1.0, card_trim='off')),
-        ('on', VisualSettings(normal_bake='off', billboard_variants=1.0, card_trim='off', sort_blades=True)),
+        ('off', plain(normal_bake='off', billboard_variants=1.0, card_trim='off')),
+        ('on', plain(normal_bake='off', billboard_variants=1.0, card_trim='off', sort_blades=True)),
     ):
         ev = []
         drawn.clear()
@@ -200,7 +200,7 @@ def test_a_build_with_sorted_blades(tmp_path, monkeypatch):
     # Medium: one texture for both arms, so sorting changes nothing.
     files = {}
     for name, on in (('m_off', False), ('m_on', True)):
-        look = VisualSettings(normal_bake='off', billboard_variants=1.0, sort_blades=on)
+        look = plain(normal_bake='off', billboard_variants=1.0, sort_blades=on)
         bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / name, workers=1, quality='medium', visual=look)
         files[name] = {p.name: p.read_bytes() for p in (tmp_path / name).rglob('*.dds')}
     assert files['m_off'] == files['m_on'] and files['m_on']

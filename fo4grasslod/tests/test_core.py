@@ -5,7 +5,8 @@ import pytest
 import numpy as np
 from PIL import Image
 from fo4grasslod.geometry import CardSpec
-from fo4grasslod.ba2 import Ba2Writer, norm, read_ba2
+from fo4grasslod.ba2 import Ba2Writer, norm
+from reference_ba2 import read_ba2
 
 
 class Entry:
@@ -951,7 +952,7 @@ def test_skipped_only_cells_do_not_break_ba2_accounting(tmp_path, monkeypatch):
 
     seen = {}
 
-    def fake_write(output, jobs, cards, selection, progress=None, excluded=frozenset(), visual=None):
+    def fake_write(output, jobs, cards, selection, progress=None, excluded=frozenset(), visual=None, processes=None):
         output.write_bytes(b'fake')
         seen['jobs'] = jobs
         # Only the active cell becomes a job, so BA2-side skipped count is 2,
@@ -966,7 +967,7 @@ def test_skipped_only_cells_do_not_break_ba2_accounting(tmp_path, monkeypatch):
             'mixed_instances': 0,
             'quad_instances': 3,
         }
-        return [], counters
+        return [], counters, selection
 
     monkeypatch.setattr(pl, '_write_proxy_ba2', fake_write)
     monkeypatch.setattr(pl, 'scan_ba2', lambda _p: [object()])
@@ -979,7 +980,7 @@ def test_skipped_only_cells_do_not_break_ba2_accounting(tmp_path, monkeypatch):
 
 
 def test_dxt5_npot_mip_layout_matches_direct3d(tmp_path):
-    """Regression for 0.2.3: DDS mip extents must floor-half, not ceil-half."""
+    """DDS mip extents floor-half, not ceil-half."""
     import struct
     from fo4grasslod.dds import write_dxt5_mipped
 

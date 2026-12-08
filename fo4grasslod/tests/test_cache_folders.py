@@ -1,5 +1,5 @@
 """The grass cache folders: listed from their directory listings, and an earlier build's files
-removed beside the build (0.2.9.76)."""
+removed beside the build."""
 
 from __future__ import annotations
 
@@ -158,7 +158,7 @@ def test_the_earlier_staging_folder_is_removed_beside_the_build(tmp_path, monkey
 
 
 def test_the_bake_workers_start_on_a_thread(monkeypatch):
-    """The bake's workers start beside the asset staging (0.2.9.76); the bake's take waits for
+    """The bake's workers start beside the asset staging; the bake's take waits for
     them, and a set it does not take is shut down."""
     made = []
 
@@ -323,7 +323,7 @@ def test_a_build_says_how_long_its_cache_listings_took(tmp_path, monkeypatch):
 
 
 def test_each_inventory_is_read_as_its_worldspace_is_culled(tmp_path, monkeypatch):
-    """0.2.9.77: each worldspace with LOD has its cache inventory read on a thread as soon as it
+    """Each worldspace with LOD has its cache inventory read on a thread as soon as it
     is culled, the same as read in the asset staging; each culling uses the cache's one listing;
     the bake's workers can start once staging's workers have ended, before the meshes are read."""
     from fo4grasslod import grassgen, grasscull

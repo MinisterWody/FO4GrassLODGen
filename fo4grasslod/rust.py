@@ -41,7 +41,6 @@ import numpy as np
 
 ABI = 16
 ENV = 'FO4GRASSLOD_RUST'
-OLD_ENV = 'FO4GRASSLOD_NATIVE'  # its name before 0.2.9.63, still read
 FILE_NAMES = {'nt': 'fo4grasslod_rust.dll'}
 DEFAULT_NAME = 'libfo4grasslod_rust.so'
 MODES = ('check', 'on', 'off')
@@ -63,7 +62,7 @@ class Unavailable(RuntimeError):
 
 def library_path() -> Path | None:
     """The library to load: FO4GRASSLOD_RUST when it names a file, else the shipped one."""
-    env = os.environ.get(ENV, os.environ.get(OLD_ENV, '')).strip()
+    env = os.environ.get(ENV, '').strip()
     if env.lower() in ('0', 'off', 'false', 'no'):
         return None
     if env and env.lower() not in ('1', 'on', 'true', 'yes'):

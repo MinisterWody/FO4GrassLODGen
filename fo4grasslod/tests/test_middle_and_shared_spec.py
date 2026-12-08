@@ -9,16 +9,18 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from fo4grasslod import atlas, dds, shading
-from fo4grasslod.ba2 import read_ba2
+from fo4grasslod import atlas, dds, shading, visual
+from reference_ba2 import read_ba2
 from fo4grasslod.canvas_opt import TextureMapping
-from fo4grasslod.naming import ATLAS_TEXTURE, SHARED_SPECULAR_TEXTURE
+from fo4grasslod.naming import ATLAS_TEXTURE
 from fo4grasslod.pipeline import bake_runtime_textures, build_commonwealth
 from fo4grasslod.tools.inspect_nif import light_rows
-from fo4grasslod.visual import VisualSettings
 
 from test_build_fixes import _write_gid_groups
 from test_pipeline_bake import MODEL, _stage, small_view_raster  # noqa: F401  (autouse fixture)
+import plain_look
+
+SHARED_SPECULAR_TEXTURE = ATLAS_TEXTURE[:-4] + '_s.dds'
 
 
 def _file(root: Path, rel: str) -> Path:
@@ -86,8 +88,10 @@ def test_a_bake_darkens_its_textures_round_the_crossing(tmp_path, monkeypatch):
         )
         return dict(seen)
 
-    plain = bake('plain', VisualSettings(billboard_variants=1.0, card_trim='off'))
-    mid = bake('mid', VisualSettings(billboard_variants=1.0, card_trim='off', middle_darkening=50.0, middle_width=40.0))
+    plain = bake('plain', plain_look.plain(billboard_variants=1.0, card_trim='off'))
+    mid = bake(
+        'mid', plain_look.plain(billboard_variants=1.0, card_trim='off', middle_darkening=50.0, middle_width=40.0)
+    )
     assert set(plain) == set(mid) and len(plain) == 2
     for name, a in plain.items():
         b = mid[name]
@@ -106,13 +110,14 @@ def test_a_bake_darkens_its_textures_round_the_crossing(tmp_path, monkeypatch):
 
 
 def test_shared_specular_switches():
-    assert not VisualSettings().shared_specular  # Specular strength 35, no Light wrap
-    assert VisualSettings(lod_specular=0).shared_specular
-    assert VisualSettings(light_wrap=50).shared_specular
-    assert VisualSettings(light_wrap=50, lod_specular=80).shared_specular
-    assert VisualSettings(lod_specular=0, game_gloss=True).shared_gloss_level == 0  # no pass-through: G is 0
-    assert VisualSettings(light_wrap=1).shared_gloss_level == 0
-    assert VisualSettings(light_wrap=1, game_gloss=True).shared_gloss_level == 1
+    assert not plain_look.plain().shared_specular  # Specular strength 35, no Light wrap
+    assert visual.VisualSettings().shared_specular  # (a new build: Light wrap 100 %)
+    assert plain_look.plain(lod_specular=0).shared_specular
+    assert plain_look.plain(light_wrap=50).shared_specular
+    assert plain_look.plain(light_wrap=50, lod_specular=80).shared_specular
+    assert plain_look.plain(lod_specular=0, game_gloss=True).shared_gloss_level == 0  # no pass-through: G is 0
+    assert plain_look.plain(light_wrap=1).shared_gloss_level == 0
+    assert plain_look.plain(light_wrap=1, game_gloss=True).shared_gloss_level == 1
 
 
 @pytest.mark.parametrize('gloss', [0, 1])
@@ -140,27 +145,24 @@ def _spec_files(root: Path):
 )
 def test_constant_map_is_one_small_file(tmp_path, look, gloss):
     staged = _stage(tmp_path / 'stage')
+    # A build with the textures' own maps
+    bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'own', workers=1, quality='high')
+    own = _spec_files(tmp_path / 'own')
+    assert len(own) == 2 and 'Commonwealth.Grass_s.dds' not in own
     rt = tmp_path / 'Runtime'
-    # A build with its own maps first: the next build removes them.
-    bake_runtime_textures(staged, tmp_path / 'stage', rt, workers=1, quality='high')
-    own = _spec_files(rt)
-    assert len(own) == 2 and 'commonwealth.grass_s.dds' not in own
     bake_runtime_textures(
         staged,
         tmp_path / 'stage',
         rt,
         workers=1,
         quality='high',
-        visual=VisualSettings(**look),
+        visual=plain_look.plain(**look),
         preview_root=tmp_path / 'pv',
     )
-    assert _spec_files(rt) == ['commonwealth.grass_s.dds']
+    assert _spec_files(rt) == ['Commonwealth.Grass_s.dds']
     path = _file(rt, SHARED_SPECULAR_TEXTURE)
     assert _size(path) == (4, 4)
     assert (np.asarray(Image.open(path).convert('RGB'))[..., :2] == (0, gloss)).all()
-    # And back: the textures' own maps again, the shared one gone.
-    bake_runtime_textures(staged, tmp_path / 'stage', rt, workers=1, quality='high')
-    assert _spec_files(rt) == own
 
 
 def test_atlas_with_its_own_map_keeps_it(tmp_path):
@@ -172,11 +174,11 @@ def test_atlas_with_its_own_map_keeps_it(tmp_path):
         rt,
         workers=1,
         quality='high',
-        visual=VisualSettings(build_atlas=True),
+        visual=plain_look.plain(build_atlas=True),
         preview_root=tmp_path / 'pv',
     )
     d = _file(rt, ATLAS_TEXTURE)
-    assert _spec_files(rt) == ['commonwealth.grass_s.dds'] and _size(d.with_name('commonwealth.grass_s.dds')) == _size(
+    assert _spec_files(rt) == ['Commonwealth.Grass_s.dds'] and _size(d.with_name('Commonwealth.Grass_s.dds')) == _size(
         d
     ) != (4, 4)
 
@@ -187,11 +189,13 @@ def test_proxies_name_the_shared_map(tmp_path):
     gids.mkdir()
     _write_gid_groups(gids / 'Commonwealthx0000y0000.gid', [(MODEL, 12)])
     for name, look, shared in (
-        ('plain', VisualSettings(), False),
-        ('matte', VisualSettings(lod_specular=0), True),
-        ('wrap', VisualSettings(light_wrap=100), True),
+        ('plain', plain_look.plain(), False),
+        ('matte', plain_look.plain(lod_specular=0), True),
+        ('wrap', plain_look.plain(light_wrap=100), True),
     ):
-        cards, _ = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / name / 'rt', workers=1, visual=look)
+        cards, _ = bake_runtime_textures(
+            staged, tmp_path / 'stage', tmp_path / name / 'rt', workers=1, quality='medium', visual=look
+        )
         build_commonwealth(gids, cards, tmp_path / name, workers=1, visual=look)
         nifs = read_ba2(tmp_path / name / 'FO4GrassLOD_Build.ba2').values()
         assert nifs and all((SHARED_SPECULAR_TEXTURE.encode() in d) == shared for d in nifs)

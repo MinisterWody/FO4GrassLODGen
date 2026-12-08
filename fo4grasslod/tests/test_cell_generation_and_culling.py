@@ -16,6 +16,7 @@ from fo4grasslod import grassgen as G
 from fo4grasslod import grasscull as gc
 from fo4grasslod import staging
 
+import reference_grassgen as R
 import test_grasscull as TC
 from test_fast_grass_generation import _ref_generate_cell
 from test_grassgen import generate_cell
@@ -94,7 +95,7 @@ def _same(a, b):
 @pytest.mark.parametrize('seed', range(20))
 def test_a_cell_at_a_time_gives_the_blades_one_at_a_time_gives(seed):
     cx, cy, land, ltex, grass, water, st = _world(seed)
-    want = G.generate_cell_scalar(cx, cy, land, ltex, grass, water, st)
+    want = R.generate_cell_scalar(cx, cy, land, ltex, grass, water, st)
     got = generate_cell(cx, cy, land, ltex, grass, water, st)
     _same(want, got)
     assert G.encode_cell(cx, cy, want, {}) == G.encode_cell(cx, cy, got, {})
@@ -102,7 +103,7 @@ def test_a_cell_at_a_time_gives_the_blades_one_at_a_time_gives(seed):
     assert all(q.shape[1:] == (16,) and q.dtype == np.float64 for _g, quads in arrays.values() for q in quads)
     assert G.encode_cell(cx, cy, arrays, {7: 1}) == G.encode_cell(cx, cy, want, {7: 1})
     if seed in (1, 2, 6, 8):
-        # and the 0.2.9.35 generator
+        # and the plain generator
         _same(_ref_generate_cell(cx, cy, land, ltex, grass, water, st), got)
 
 
@@ -143,7 +144,7 @@ def test_land_samples_at_once_are_the_land_samples():
         xs = xs.astype(np.float16).astype(np.float64) if seed == 0 else xs
         inside, z, n, col = G.sample_land_v(land, cx, cy, xs, ys)
         for k in range(len(xs)):
-            one = G.sample_land(land, cx, cy, float(xs[k]), float(ys[k]))
+            one = R.sample_land(land, cx, cy, float(xs[k]), float(ys[k]))
             assert (one is not None) == bool(inside[k])
             if one is None:
                 continue
@@ -165,7 +166,7 @@ def test_rotations_at_once_are_the_rotations():
     got = G._rotation_v(fit, r, n)
     for k in range(m):
         g = G.Grass(1, 'x', fit_to_slope=bool(fit[k]))
-        assert got[k].tolist() == G._rotation(g, float(r[k]), n[k]), k
+        assert got[k].tolist() == R._rotation(g, float(r[k]), n[k]), k
 
 
 def test_batched_blas_products_are_the_single_ones():
@@ -181,69 +182,16 @@ def test_batched_blas_products_are_the_single_ones():
     assert np.array_equal(many, np.array([[a[i, j] @ b[i] for j in range(3)] for i in range(3000)]))
 
 
-def test_every_worker_checks_its_first_cell_against_the_plain_generator(tmp_path, monkeypatch):
+def test_a_worker_writes_the_cell_the_game_would(tmp_path, monkeypatch):
     cx, cy, land, ltex, grass, water, st = _world(2)
     ref = G.LandRef('x', 0, 0, 0, ())
     monkeypatch.setattr(G, '_land_bytes', lambda r: b'')
     monkeypatch.setattr(G, 'decode_land', lambda data, table: land)
     G._init_worker(ltex, grass, st, {}, str(tmp_path))
-    first = G._generate_one((cx, cy, water, ref))
-    again = G._generate_one((cx, cy, water, ref))
-    assert first[4] == 'same' and again[4] is None and G._W['vector'] is True
-    want = G.encode_cell(cx, cy, G.generate_cell_scalar(cx, cy, land, ltex, grass, water, st), {})
+    _cx, _cy, counts, size = G._generate_one((cx, cy, water, ref))
+    want = G.encode_cell(cx, cy, R.generate_cell_scalar(cx, cy, land, ltex, grass, water, st), {})
+    assert sum(counts.values()) > 0 and size == len(want)
     assert (tmp_path / G.cell_file_name(cx, cy)).read_bytes() == want
-    # A machine where the two differ: the plain generator's bytes, and from then on the plain one.
-    real = G.generate_cell_arrays
-
-    def off(*a):
-        out = real(*a)
-        for _g, quads in out.values():
-            for q in quads:
-                q[:, 2] += 1.0
-        return out
-
-    monkeypatch.setattr(G, 'generate_cell_arrays', off)
-    G._init_worker(ltex, grass, st, {}, str(tmp_path / 'b'))
-    (tmp_path / 'b').mkdir()
-    first = G._generate_one((cx, cy, water, ref))
-    assert first[4] == 'different' and G._W['vector'] is False
-    assert (tmp_path / 'b' / G.cell_file_name(cx, cy)).read_bytes() == want
-    called = []
-    monkeypatch.setattr(G, 'generate_cell_arrays', lambda *a: called.append(1) or real(*a))
-    G._generate_one((cx, cy, water, ref))
-    assert not called  # (the plain generator)
-
-
-def test_the_generation_report_says_how_the_check_went(tmp_path, monkeypatch):
-    worlds = {100 * k: _world(s) for k, s in enumerate((6, 2, 8))}
-    _cx, _cy, _land, ltex, grass, _water, st = worlds[0]
-    state = G.LoadOrderData(ltex=ltex, grass=grass)
-    jobs = [(cx, 0, w[5], G.LandRef(str(cx), 0, 0, 0, ())) for cx, w in worlds.items()]
-    monkeypatch.setattr(G, 'grass_cells', lambda s: jobs)
-    monkeypatch.setattr(G, '_land_bytes', lambda ref: ref.path.encode())
-    monkeypatch.setattr(G, 'decode_land', lambda data, table: worlds[int(data)][2])
-    lines = []
-    rep = G.generate_cache(state, tmp_path / 'out', st, {}, workers=1, log=lines.append)
-    assert rep['blades'] > 0 and rep['fast_generator_check'] == {'same': 1, 'different': 0}
-    assert not any('WARNING' in m for m in lines)
-    real = G.generate_cell_arrays
-
-    def off(*a):
-        out = real(*a)
-        for _g, quads in out.values():
-            for q in quads:
-                q[:, 3] *= 0.5
-        return out
-
-    monkeypatch.setattr(G, 'generate_cell_arrays', off)
-    plain = G.generate_cache(state, tmp_path / 'out2', st, {}, workers=1, log=lines.append)
-    assert plain['fast_generator_check'] == {'same': 0, 'different': 1}
-    assert any('WARNING' in m and 'plain one' in m for m in lines)
-    # the plain generator's cache all the same
-    assert {k: v for k, v in plain.items() if k not in ('seconds', 'fast_generator_check')} == {
-        k: v for k, v in rep.items() if k not in ('seconds', 'fast_generator_check')
-    }
-    assert _files(tmp_path / 'out') == _files(tmp_path / 'out2')
 
 
 # ------------------------------------------------------------------ culling

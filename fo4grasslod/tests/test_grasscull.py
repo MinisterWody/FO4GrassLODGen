@@ -141,7 +141,7 @@ def packfile(build) -> bytes:
     return p.bytes()
 
 
-STATIC = hknp.MOTION_STATIC
+STATIC = 0x7FFFFFFF  # a body's motion id when it does not move
 
 
 # ----------------------------------------------------------------------------- NIF builder
@@ -200,7 +200,7 @@ def rot_z(deg: float) -> np.ndarray:
 def test_polytope_box_becomes_triangles_and_a_solid():
     pack = packfile(lambda p: [(box_polytope(p, (1.0, 2.0, 3.0), (10.0, 0.0, 0.0), 0.05), 0x00020001, STATIC)])
     (body,) = hknp.read_bodies(pack)
-    assert body.layer == 1 and body.motion_id == hknp.MOTION_STATIC
+    assert body.layer == 1 and body.motion_id == STATIC
     assert body.shape_classes == ('hknpConvexPolytopeShape',)
     assert body.triangles.shape == (12, 3, 3) and np.allclose(body.triangle_radius, 0.05)
     pts = body.triangles.reshape(-1, 3)
@@ -274,7 +274,7 @@ def test_compound_instances_place_scale_and_capsule_sphere():
         return [(compound, 2, 0), (sphere, 4, 0)]
 
     compound, sphere = hknp.read_bodies(packfile(build))
-    assert compound.layer == 2 and compound.motion_id != hknp.MOTION_STATIC
+    assert compound.layer == 2 and compound.motion_id != STATIC
     pts = compound.triangles.reshape(-1, 3)
     # the box, doubled, turned a quarter and moved: x extent 2 * 0.5, y extent 2 * 1
     assert np.allclose(pts.min(0), (9, -2, -0.5), atol=1e-6) and np.allclose(pts.max(0), (11, 2, 0.5), atol=1e-6)
@@ -875,7 +875,7 @@ def test_what_does_not_block(scene, tmp_path):
 
 
 def test_collision_store_gives_back_the_models_as_decoded(tmp_path):
-    """The collision store (0.2.9.73) writes a decoded model's arrays at aligned offsets and
+    """The collision store writes a decoded model's arrays at aligned offsets and
     gives back the same model, in place; an unusable model keeps its problem."""
     rng = np.random.default_rng(3)
     full = nifcollision.CollisionModel(
@@ -922,7 +922,7 @@ def test_collision_store_gives_back_the_models_as_decoded(tmp_path):
 
 
 def test_workers_load_each_part_of_the_store_index_once(tmp_path):
-    """A worker loads only the index parts it has not loaded (0.2.9.74: a later worldspace's
+    """A worker loads only the index parts it has not loaded (a later worldspace's
     culling published the whole index again, and every worker read all of it); what it loaded
     stays across each worldspace's _init_worker; another store's parts start it afresh."""
     store = gc.CollisionStore(tmp_path / 'store')
@@ -951,7 +951,7 @@ def test_workers_load_each_part_of_the_store_index_once(tmp_path):
 
 
 def test_culling_on_workers_decodes_each_model_once(scene, tmp_path):
-    """On a pool the models are decoded once into the collision store (0.2.9.73), and the
+    """On a pool the models are decoded once into the collision store, and the
     culled cache and the report are the same as from one process. A second worldspace's culling
     on the same pool decodes nothing it needs again."""
     from fo4grasslod.stagepool import StagingPool
@@ -1136,13 +1136,13 @@ def test_webui_and_cli_options(tmp_path, monkeypatch, capsys):
     gids = tmp_path / 'gid'
     lattice_cache(gids, 0, 0)
     monkeypatch.setattr(webui, 'OUTPUT_DIR', tmp_path / 'Output')
-    # A cache of the user's own: never culled, whatever the switch says.
-    cmd, _ = webui._validate_payload({'fo4edit': str(fo4), 'gids': str(gids), 'cull_grass': True})
-    assert '--cull-grass' not in cmd and '--no-cull-grass' not in cmd
-    # A generated cache: culled unless the switch is off.
+    # A cache of the user's own: never culled, whatever the level says.
+    cmd, _ = webui._validate_payload({'fo4edit': str(fo4), 'gids': str(gids), 'cull_grass': 'strong'})
+    assert '--cull-grass' not in cmd
+    # A generated cache: culled unless the level is off.
     cmd, _ = webui._validate_payload({'fo4edit': str(fo4), 'generate_gid': True})
     assert '--generate-gid' in cmd and '--cull-grass' in cmd
-    cmd, _ = webui._validate_payload({'fo4edit': str(fo4), 'generate_gid': True, 'cull_grass': False})
+    cmd, _ = webui._validate_payload({'fo4edit': str(fo4), 'generate_gid': True, 'cull_grass': 'off'})
     assert cmd[cmd.index('--cull-grass') + 1] == 'off'
     page = (
         webui.HTML
@@ -1169,10 +1169,10 @@ def test_webui_and_cli_options(tmp_path, monkeypatch, capsys):
     assert seen['cull_grass'] is True and Path(seen['cull_config']) == good
     assert 'Grass cache culling: Strong' in capsys.readouterr().out
     with pytest.raises(SystemExit):
-        cli.main([*gen, '--no-cull-grass'])
+        cli.main([*gen, '--cull-grass', 'off'])
     assert seen['cull_grass'] is False and seen['cull_config'] is None
     with pytest.raises(SystemExit):
-        cli.main(['--fo4edit', str(fo4), '--gids', str(gids), '--cull-grass'])
+        cli.main(['--fo4edit', str(fo4), '--gids', str(gids), '--cull-grass', 'light'])
     assert seen['cull_grass'] is False and seen['cull_config'] is None
     assert 'Grass cache culling: off; it runs only with --generate-gid' in capsys.readouterr().out
 
@@ -1246,7 +1246,14 @@ def test_full_build_passes_the_cull_request(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, 'stage_active_assets', fake_stage)
     with pytest.raises(Stop):
         pipeline.run_full_build(
-            'fake.exe', 'fake.pas', tmp_path, tmp_path / 'out', workers=3, cull_grass=True, cull_config='x.ini'
+            'fake.exe',
+            'fake.pas',
+            tmp_path,
+            tmp_path / 'out',
+            workers=3,
+            cull_grass=True,
+            cull_config='x.ini',
+            quality='medium',
         )
     out = tmp_path / 'out'
     # the culled cache ships in Runtime\Grass; reports go to the output folder.
@@ -1254,12 +1261,14 @@ def test_full_build_passes_the_cull_request(tmp_path, monkeypatch):
     assert seen['cull'] == staging.CullRequest('x.ini', 3, **expected) and 'generate' not in seen
     seen.clear()
     with pytest.raises(Stop):
-        pipeline.run_full_build('fake.exe', 'fake.pas', tmp_path, out, generate_gid=True, cull_grass=True)
+        pipeline.run_full_build(
+            'fake.exe', 'fake.pas', tmp_path, out, generate_gid=True, cull_grass=True, quality='medium'
+        )
     assert seen['cull'] == staging.CullRequest('', 'auto', **expected)
     assert seen['generate'].report_dir == str(out)
     seen.clear()
     with pytest.raises(Stop):
-        pipeline.run_full_build('fake.exe', 'fake.pas', tmp_path, tmp_path / 'out')
+        pipeline.run_full_build('fake.exe', 'fake.pas', tmp_path, tmp_path / 'out', quality='medium')
     assert 'cull' not in seen
     assert pipeline.BuildSummary().grass_cull is False
 
@@ -1281,11 +1290,15 @@ def test_cache_folders_hold_only_gid_files_and_stale_culls_are_removed(tmp_path,
 
     monkeypatch.setattr(pipeline, 'stage_active_assets', fake_stage)
     with pytest.raises(Stop):
-        pipeline.run_full_build('fake.exe', 'fake.pas', tmp_path, out)  # a build without culling
-    assert not list(grass.glob('*.gid')) and (grass / 'keep.txt').exists()
-    # The culled folder itself as the input cache is never cleared.
-    (grass / 'Commonwealthx0001y0001.gid').write_bytes(b'input')
-    with pytest.raises(Stop):
-        pipeline.run_full_build('fake.exe', 'fake.pas', grass, out)
-    assert (grass / 'Commonwealthx0001y0001.gid').read_bytes() == b'input'
+        pipeline.run_full_build('fake.exe', 'fake.pas', tmp_path, out, quality='medium')  # a build without culling
+    # (0.3: a build empties Output\Runtime, the culled cache with it)
+    assert (out / 'Runtime').is_dir() and not any((out / 'Runtime').iterdir())
+    staging.wait_for_removals()
+    # Clearing a cache folder takes only its grass-cache files.
+    (grass).mkdir()
+    (grass / 'Commonwealthx0001y0001.gid').write_bytes(b'old')
+    (grass / 'Commonwealthx0001y0002.gid.tmp').write_bytes(b'old')
+    (grass / 'keep.txt').write_text('not a cache file')
+    assert staging.clear_gid_folder(grass) == 2
+    assert [p.name for p in grass.iterdir()] == ['keep.txt']
     assert staging.clear_gid_folder(tmp_path / 'missing') == 0

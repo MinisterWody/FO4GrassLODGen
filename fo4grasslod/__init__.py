@@ -2,7 +2,7 @@
 
 import os as _os
 
-__version__ = "0.2.9.93"
+__version__ = "0.3.6"
 
 # One BLAS thread per process. The build runs one worker process per CPU, and
 # numpy's OpenBLAS would otherwise start a thread per CPU in every one of them for each matrix

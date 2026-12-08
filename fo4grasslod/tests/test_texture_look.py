@@ -12,9 +12,9 @@ import pytest
 import fo4grasslod.dds as dds
 from fo4grasslod import terrain, viewerdata
 from fo4grasslod.pipeline import bake_runtime_textures
-from fo4grasslod.visual import VisualSettings
 
 from test_pipeline_bake import MODEL, _stage, small_view_raster  # noqa: F401  (autouse fixture)
+import plain_look
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -73,8 +73,11 @@ def _look(visual, detail=1.0, brightness=110.0):
         visual.darkening_height,
         visual.alpha_threshold,
         visual.terrain_brightness,
-        middle_darkening=visual.middle_darkening,
-        middle_width=visual.middle_width,
+        visual.alpha_boost,
+        visual.brightness_reference,
+        visual.ambient_occlusion,
+        visual.middle_darkening,
+        visual.middle_width,
     )
 
 
@@ -98,7 +101,7 @@ def _look(visual, detail=1.0, brightness=110.0):
     ],
 )
 def test_at_the_builds_settings_it_is_what_the_build_compressed(tmp_path, compressed, quality, look):
-    visual = VisualSettings(**look)
+    visual = plain_look.plain(**look)
     events = _build(tmp_path, 'a', _staged(tmp_path / 'stage'), visual, detail=1.4, brightness=95.0, quality=quality)
     names = [e['file'] for e in events if e['type'] == 'texture']
     assert names
@@ -111,11 +114,11 @@ def test_at_the_builds_settings_it_is_what_the_build_compressed(tmp_path, compre
 
 def test_with_other_settings_it_is_the_texture_a_build_with_them_compresses(tmp_path, compressed):
     staged = _staged(tmp_path / 'stage', terrain_brightness=True)
-    base = VisualSettings(billboard_variants=3.0)
+    base = plain_look.plain(billboard_variants=3.0)
     _build(tmp_path, 'a', staged, base)
     built = {k: v for k, v in compressed.items()}
     compressed.clear()
-    other = VisualSettings(
+    other = plain_look.plain(
         billboard_variants=3.0,
         tint_r=1.15,
         tint_g=0.9,
@@ -145,7 +148,7 @@ def test_with_other_settings_it_is_the_texture_a_build_with_them_compresses(tmp_
 
 def test_terrain_brightness_needs_a_model_that_can_have_it(tmp_path, compressed):
     # Without vertex colours in the model's shader the setting changes nothing, as in a build.
-    base = VisualSettings()
+    base = plain_look.plain()
     events = _build(tmp_path, 'a', _staged(tmp_path / 'stage'), base, quality='medium')
     name = next(e['file'] for e in events if e['type'] == 'texture')
     _same(
@@ -161,7 +164,7 @@ def test_terrain_brightness_needs_a_model_that_can_have_it(tmp_path, compressed)
 
 
 def test_alpha_cutoff_keeps_the_cards_and_the_coverage(tmp_path, compressed):
-    base = VisualSettings(billboard_variants=2.0)
+    base = plain_look.plain(billboard_variants=2.0)
     events = _build(tmp_path, 'a', _staged(tmp_path / 'stage'), base)
     name = next(e['file'] for e in events if e['type'] == 'texture')
     for cutoff in (80, 170):
@@ -181,7 +184,7 @@ def test_alpha_cutoff_keeps_the_cards_and_the_coverage(tmp_path, compressed):
 
 def test_the_saved_alpha_is_the_finished_textures(tmp_path, compressed):
     # Strong trim erases texels: the saved alpha has them at 0, the saved colour is from before.
-    look = VisualSettings(billboard_variants=2.0, card_trim='strong')
+    look = plain_look.plain(billboard_variants=2.0, card_trim='strong')
     events = _build(tmp_path, 'a', _staged(tmp_path / 'stage', terrain_brightness=True), look)
     for name in (e['file'] for e in events if e['type'] == 'texture'):
         with np.load(viewerdata.look_path(tmp_path / 'a' / 'pv', name)) as src:
@@ -192,7 +195,7 @@ def test_the_saved_alpha_is_the_finished_textures(tmp_path, compressed):
 
 
 def test_server_hands_out_the_levels_and_checks_the_settings(tmp_path, compressed):
-    look = VisualSettings(billboard_variants=2.0)
+    look = plain_look.plain(billboard_variants=2.0)
     events = _build(tmp_path, 'Output', _staged(tmp_path / 'stage'), look)
     # (the server reads <Output>/_staging/Preview)
     (tmp_path / 'Output' / '_staging').mkdir()
@@ -215,7 +218,7 @@ def test_server_hands_out_the_levels_and_checks_the_settings(tmp_path, compresse
             ac='128',
             te='0',
             ab='100',
-            rf='legacy',
+            rf='source',
             ao='0',
             md='0',
             mw='30',

@@ -24,11 +24,19 @@ import math
 import numpy as np
 
 
-# Where the variants sit in the angle range the views leave, in the order they are added
-#: every count's set holds the smaller counts' sets (4 is in 5, 6, 7 and 8), so the
-# bake can add or drop variants without rendering again. 1, 2, 4 and 8 are evenly spread,
-# exactly as before 0.2.9.31; 3, 5, 6 and 7 are not quite even.
-VARIANT_SEQUENCE = (0.0, 0.5, 0.25, 0.75, 0.125, 0.625, 0.375, 0.875)
+def variant_fraction(k: int) -> float:
+    """Where the ``k``-th variant sits in the angle range the views leave (0 <= f < 1): 0, 1/2,
+    1/4, 3/4, 1/8, 5/8, 3/8, 7/8, 1/16, 9/16, ... (k's binary digits read backwards). Every
+    count's set holds the smaller counts' sets, so the bake can add or drop variants without
+    rendering again; 1, 2, 4, 8, 16, ... are evenly spread."""
+    f, d = 0.0, 0.5
+    k = int(k)
+    while k:
+        if k & 1:
+            f += d
+        k >>= 1
+        d /= 2
+    return f
 
 
 def variant_angles(count: int, view_count: int) -> tuple[float, ...]:
@@ -37,13 +45,11 @@ def variant_angles(count: int, view_count: int) -> tuple[float, ...]:
 
     Views already cover the model every 180 / view_count degrees (a double-sided card
     turned 180 degrees is the same card), so the variants share that range: the first
-    ``count`` places of VARIANT_SEQUENCE.
+    ``count`` places of variant_fraction.
     """
     count = max(1, int(count))
-    if count > len(VARIANT_SEQUENCE):
-        raise ValueError(f'at most {len(VARIANT_SEQUENCE)} billboard variants, got {count}')
     span = 180.0 / max(1, int(view_count))
-    return tuple(sorted(f * span for f in VARIANT_SEQUENCE[:count]))
+    return tuple(sorted(variant_fraction(k) * span for k in range(count)))
 
 
 def rotate_mesh(mesh, degrees: float):
@@ -191,9 +197,9 @@ def borrowed_matrix(alphas: list[np.ndarray], uvs: list, threshold: int = 128) -
     return out
 
 
-# Most variants per grass type (4 before).
-MAX_VARIANTS = 8
-
+# Rows of at most this many tiles get the best of every order of their tiles (_best_order);
+# longer ones the best a search of moves and swaps finds from the baked order (_searched_order).
+EXHAUSTIVE_TILES = 8
 
 # Per tile count: every order of the tiles (itertools.permutations order) and, per order, where
 # in a flattened borrowed matrix each of its (tile, other tile, distance) counts is (
@@ -208,7 +214,7 @@ def _order_tables(n: int) -> tuple[np.ndarray, np.ndarray]:
         slots = np.argsort(orders, axis=1)  # [order][tile] = slot
         k, j = np.nonzero(~np.eye(n, dtype=bool))
         at = (k * n + j)[None, :] * (2 * n - 1) + slots[:, j] - slots[:, k] + (n - 1)
-        got = _ORDER_TABLES[n] = (orders, at.astype(np.int16))  # (n <= MAX_VARIANTS: under 1,000 counts)
+        got = _ORDER_TABLES[n] = (orders, at.astype(np.int16))
     return got
 
 
@@ -216,11 +222,53 @@ def _best_order(b: np.ndarray) -> tuple[int, tuple[int, ...]]:
     """The order of the tiles (order[slot] = tile) that borrows the fewest texels, of every
     order, and its count; ties keep the first in itertools.permutations order (the baked
     order first). Every order is scored at once (8 tiles: 40,320 orders): tile k's card over
-    tile j, j sitting slot[j] - slot[k] slots right of k, for every pair, as whole numbers."""
-    orders, at = _order_tables(b.shape[0])
+    tile j, j sitting slot[j] - slot[k] slots right of k, for every pair, as whole numbers.
+    Rows longer than EXHAUSTIVE_TILES: _searched_order."""
+    n = b.shape[0]
+    if n > EXHAUSTIVE_TILES:
+        return _searched_order(b)
+    orders, at = _order_tables(n)
     scores = np.take(np.ascontiguousarray(b, np.int64).ravel(), at).sum(axis=1)
     best = int(np.argmin(scores))
     return int(scores[best]), tuple(int(x) for x in orders[best])
+
+
+def _order_score(b: np.ndarray, order) -> int:
+    n = len(order)
+    slot = np.empty(n, np.int64)
+    slot[np.asarray(order, np.int64)] = np.arange(n)
+    k, j = np.nonzero(~np.eye(n, dtype=bool))
+    return int(b[k, j, slot[j] - slot[k] + (n - 1)].sum())
+
+
+def _searched_order(b: np.ndarray) -> tuple[int, tuple[int, ...]]:
+    """An order of many tiles that borrows few texels: from the baked order, the move of one tile
+    to another slot or the swap of two that lowers the count most, until none does (ties: the
+    first found, so the result is the same on every run)."""
+    n = b.shape[0]
+    order = list(range(n))
+    score = _order_score(b, order)
+    while score:
+        best = (score, None)
+        for a in range(n):
+            for c in range(n):
+                if a == c:
+                    continue
+                moved = order[:a] + order[a + 1 :]
+                moved.insert(c, order[a])
+                got = _order_score(b, moved)
+                if got < best[0]:
+                    best = (got, moved)
+                if a < c:
+                    swapped = list(order)
+                    swapped[a], swapped[c] = swapped[c], swapped[a]
+                    got = _order_score(b, swapped)
+                    if got < best[0]:
+                        best = (got, swapped)
+        if best[1] is None:
+            break
+        score, order = best
+    return score, tuple(order)
 
 
 def plan_row(
@@ -244,8 +292,6 @@ def plan_row(
         return AtlasLayout(w, h, ((0, 0),), ((1.0, 1.0, 0.0, 0.0),)), (0,), 0
     if any(np.asarray(a).shape[:2] != (h, w) for a in alphas):
         raise ValueError('billboard variants of one view must share one canvas size')
-    if n > MAX_VARIANTS:
-        raise ValueError(f'at most {MAX_VARIANTS} billboard variants, got {n}')
     score, order = _best_order(borrowed_matrix(alphas, uvs, threshold))
     W = _pow2(w * n) if pad else w * n
     slot = {k: s for s, k in enumerate(order)}
@@ -270,28 +316,28 @@ def to_atlas(uvs, transform) -> tuple[tuple[float, float], ...]:
     return tuple((float(u) * su + ou, float(v) * sv + ov) for u, v in uvs)
 
 
-def distribute_variants(priority: list[str], fits, base: int = 4, most: int = MAX_VARIANTS) -> dict[str, int]:
-    """Variants per grass type for Auto: as many as ``fits`` allows, evenly first.
+def distribute_variants(priority: list[str], fits, base: int = 4, start: dict | None = None) -> dict[str, int]:
+    """Variants per grass type: at least ``base``, and as many more as ``fits`` allows, evenly
+    first. ``start``: the counts to go on from (every type ``base`` when not given).
 
     ``priority``: the grass types, most placed first. ``fits(counts)`` says whether a set of
     counts still fits (the Build atlas at the size ``base`` each needs). Every type starts at
-    ``base``. While one more for every type below ``most`` fits, every one gets it. When that
-    no longer fits, one round goes down the priority list giving one more to each type that
-    still fits; rounds repeat until one gives nothing. So the counts stay as even as the space
-    allows, the most placed types get the extra first, and a type further down still gets one
-    where only it fits.
+    ``base``. While one more for every type fits, every one gets it. When that no longer fits,
+    one round goes down the priority list giving one more to each type that still fits; rounds
+    repeat until one gives nothing. So the counts stay as even as the space allows, the most
+    placed types get the extra first, and a type further down still gets one where only it
+    fits.
     """
-    counts = {m: int(base) for m in priority}
+    counts = {m: int(start[m]) if start is not None else int(base) for m in priority}
+    if not priority:
+        return counts
     while True:
-        up = [m for m in priority if counts[m] < most]
-        if not up:
-            return counts
-        trial = {m: counts[m] + (m in up) for m in priority}
+        trial = {m: counts[m] + 1 for m in priority}
         if fits(trial):
             counts = trial
             continue
         gave = 0
-        for m in up:
+        for m in priority:
             trial = dict(counts)
             trial[m] += 1
             if fits(trial):

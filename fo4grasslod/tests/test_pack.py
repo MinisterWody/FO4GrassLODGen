@@ -85,9 +85,9 @@ def _read_textures(path):
 
 def test_texture_archive_reads_back_as_xedit_reads_it(tmp_path):
     files = {
-        r'textures\terrain\commonwealth\objects\commonwealth.grass.dds': _dds(98, 512, 64, 10, seed=1),
-        r'textures\terrain\commonwealth\objects\commonwealth.grass_n.dds': _dds(83, 4, 4, 1, seed=2),
-        r'textures\terrain\commonwealth\objects\commonwealth.objects.dds': _dds(77, 1024, 1024, 11, seed=3),
+        r'textures\terrain\commonwealth\objects\Commonwealth.Grass.dds': _dds(98, 512, 64, 10, seed=1),
+        r'textures\terrain\commonwealth\objects\Commonwealth.Grass_n.dds': _dds(83, 4, 4, 1, seed=2),
+        r'textures\terrain\commonwealth\objects\Commonwealth.Objects.dds': _dds(77, 1024, 1024, 11, seed=3),
         r'Textures\Terrain\Commonwealth\Commonwealth.4.0.0.dds': _dds(71, 256, 256, 9, seed=4),
         r'textures\sky\cube.dds': _dds(71, 32, 32, 6, cube=True, seed=5),
         r'textures\x\flat.dds': bytes(128 + 16 * 16 * 4),  # zeros: not a DDS
@@ -108,8 +108,12 @@ def test_texture_archive_reads_back_as_xedit_reads_it(tmp_path):
     assert size == (tmp_path / 'T.ba2').stat().st_size and seen[-1] == sum(p.stat().st_size for _n, p in items)
     assert not (tmp_path / 'T.ba2.tmp').exists()
     w.verify()
-    head = (tmp_path / 'T.ba2').read_bytes()[:24]
+    raw = (tmp_path / 'T.ba2').read_bytes()
+    head = raw[:24]
     assert struct.unpack('<4sI4sI', head[:16]) == (b'BTDX', 1, b'DX10', len(items))
+    # the name table keeps the names' case (xLODGen's Commonwealth.Objects.dds); the hashes are of
+    # the lower case, so the game finds them either way
+    assert b'textures\\terrain\\commonwealth\\objects\\Commonwealth.Grass.dds' in raw
     got = _read_textures(tmp_path / 'T.ba2')
     assert set(got) == {n.lower() for n, _p in items}
     for name, data in files.items():
@@ -192,9 +196,9 @@ def test_plugin_is_an_esl_flagged_header_only():
 def _runtime(tmp_path):
     rt = tmp_path / 'Output' / 'Runtime'
     files = {
-        'textures/terrain/commonwealth/objects/commonwealth.grass.dds': _dds(98, 128, 32, 8, seed=1),
-        'textures/terrain/commonwealth/objects/commonwealth.grass_n.dds': _dds(83, 4, 4, 1, seed=2),
-        'textures/terrain/commonwealth/objects/commonwealth.grass_s.dds': _dds(71, 4, 4, 1, seed=3),
+        'textures/terrain/commonwealth/objects/Commonwealth.Grass.dds': _dds(98, 128, 32, 8, seed=1),
+        'textures/terrain/commonwealth/objects/Commonwealth.Grass_n.dds': _dds(83, 4, 4, 1, seed=2),
+        'textures/terrain/commonwealth/objects/Commonwealth.Grass_s.dds': _dds(71, 4, 4, 1, seed=3),
         'textures/terrain/commonwealth/objects/commonwealth.objects.dds': _dds(77, 256, 256, 9, seed=4),
         'textures/terrain/commonwealth/commonwealth.4.0.0.dds': _dds(71, 64, 64, 7, seed=5),
         'textures/terrain/commonwealth/broken.dds': b'DDS nothing',
@@ -252,10 +256,10 @@ def test_pack_writes_the_two_zips(tmp_path):
     )
     tex = _read_textures(inst / 'FO4GrassLOD - Textures.ba2')
     want = {n.replace('/', '\\') for n in files if n.endswith('.dds') and 'broken' not in n}
-    assert set(tex) == want
+    assert set(tex) == {n.lower() for n in want}
     for name in want:
         info = pack.texture_info(files[name.replace('\\', '/')])
-        dds = tex[name][1]
+        dds = tex[name.lower()][1]
         assert dds[archive_dds.header_size(info.dxgi, False) :] == bytes(info.data)
     arc = archives.read_archive(str(inst / 'FO4GrassLOD - Main.ba2'), suffixes=(b'.bto', b'.btr', b'.lod'))
     assert sorted(n.decode() for n in arc.names) == [
@@ -273,7 +277,7 @@ def test_pack_writes_the_two_zips(tmp_path):
     assert [p for p, _m in steps] == sorted(p for p, _m in steps) and steps[-1][0] <= 99
     assert not (out / '_staging' / 'Pack').exists() and not list((out / 'Packed').glob('*.tmp'))
     # the loose files are kept, and a second run replaces the zips
-    assert (rt / 'textures/terrain/commonwealth/objects/commonwealth.grass.dds').exists()
+    assert (rt / 'textures/terrain/commonwealth/objects/Commonwealth.Grass.dds').exists()
     r2 = pack.pack(out)
     assert r2.removed_options == [] and r2.lods_zip.read_bytes() == r.lods_zip.read_bytes()
 

@@ -5,31 +5,37 @@ from .gid import WORLDSPACE, CellRef, normalize_model_path
 from .quality import VIEW_KEYS
 
 # The grass LOD textures are in xLODGen's object LOD texture folder,
-# textures\terrain\<worldspace>\objects\, its atlas named like xLODGen's (commonwealth.objects.dds):
-# commonwealth.grass.dds, _n, _s. The proxy meshes xLODGen reads are in
-# meshes\fo4grasslod\<worldspace>\cells\. The worldspace being built is set with use_world;
-# worker processes started after that inherit it (the environment variable).
-_ENV_NAME = 'FO4GRASSLOD_WORLD_FOLDER'
-_WORLD = os.environ.get(_ENV_NAME, '').strip().lower() or WORLDSPACE.lower()
+# textures\terrain\<worldspace>\objects\, the atlas named as xLODGen names its own
+# (<worldspace>.Objects.dds): <worldspace>.Grass.dds, _n, _s, with the worldspace's editor ID as
+# written. The proxy meshes xLODGen reads are in meshes\fo4grasslod\<worldspace>\cells\. The
+# worldspace being built is set with use_world; worker processes started after that inherit it
+# (the environment variable).
+_ENV_NAME = 'FO4GRASSLOD_WORLD'
+_WORLD = os.environ.get(_ENV_NAME, '').strip() or WORLDSPACE
 
 
 def use_world(edid: str) -> None:
     """Build the files of worldspace ``edid`` (editor ID) from here on, in this process and in
     the worker processes it starts."""
     global _WORLD
-    _WORLD = (edid or WORLDSPACE).strip().lower()
+    _WORLD = (edid or WORLDSPACE).strip()
     os.environ[_ENV_NAME] = _WORLD
+
+
+def world_id() -> str:
+    """The editor ID of the worldspace being built, as written (the atlas's name)."""
+    return _WORLD
 
 
 def world_folder() -> str:
     """The folder name of the worldspace being built: its editor ID in lower case."""
-    return _WORLD
+    return _WORLD.lower()
 
 
 def texture_folder() -> str:
     """The worldspace's grass LOD textures: xLODGen's object LOD texture folder,
     textures\\terrain\\<worldspace>\\objects\\ (with the trailing backslash)."""
-    return rf'textures\terrain\{_WORLD}\objects' + '\\'
+    return rf'textures\terrain\{world_folder()}\objects' + '\\'
 
 
 def stable_stem(model_path: str) -> str:
@@ -62,7 +68,7 @@ def shared_normal_texture() -> str:
 def atlas_texture() -> str:
     """With Advanced > Build atlas, every billboard of the worldspace in one diffuse texture and
     one smooth/spec texture (same name + _s); see atlas.py."""
-    return rf'{texture_folder()}{_WORLD}.grass.dds'
+    return rf'{texture_folder()}{_WORLD}.Grass.dds'
 
 
 def shared_specular_texture() -> str:
@@ -71,23 +77,13 @@ def shared_specular_texture() -> str:
     return atlas_texture()[:-4] + '_s.dds'
 
 
-# The Commonwealth's names (the worldspace built by default)
-ATLAS_TEXTURE = r'textures\terrain\commonwealth\objects\commonwealth.grass.dds'
-SHARED_NORMAL_TEXTURE = ATLAS_TEXTURE[:-4] + '_n.dds'
-SHARED_SPECULAR_TEXTURE = ATLAS_TEXTURE[:-4] + '_s.dds'
-
-
-def runtime_normal_texture_path(model_path: str, view: str | None = None) -> str:
-    return runtime_texture_path(model_path, view)[:-4] + '_n.dds'
-
-
-def runtime_specular_texture_path(model_path: str, view: str | None = None) -> str:
-    return runtime_texture_path(model_path, view)[:-4] + '_s.dds'
+# The Commonwealth's atlas (the worldspace built by default)
+ATLAS_TEXTURE = r'textures\terrain\commonwealth\objects\Commonwealth.Grass.dds'
 
 
 def cells_folder() -> str:
     """Where the worldspace's proxy NIFs are (xLODGen's pass-through mask matches it)."""
-    return f'fo4grasslod\\{_WORLD}\\cells\\'
+    return f'fo4grasslod\\{world_folder()}\\cells\\'
 
 
 def proxy_archive_path(cell: CellRef, level: int = 4) -> str:

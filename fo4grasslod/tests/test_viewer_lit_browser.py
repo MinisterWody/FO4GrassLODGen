@@ -21,10 +21,11 @@ import reference_shading as ref
 from fo4grasslod import normalmap, viewerdata
 from fo4grasslod.geometry import REFERENCE_ANCHOR_OFFSET, GrassGroup, _card_planes, _cards_for_instances
 from fo4grasslod.pipeline import bake_runtime_textures
-from fo4grasslod.visual import VisualSettings, contour_up
+from fo4grasslod.visual import contour_up
 
 from test_pipeline_bake import MODEL, _stage, small_view_raster  # noqa: F401  (autouse fixture)
 from test_webui_browser import FAKE_BUILD, MODELS, _browser, _server, _wait_for_build, _webui
+from plain_look import plain
 
 pytestmark = pytest.mark.browser
 
@@ -44,7 +45,7 @@ def page(tmp_path):
 
 def _cards(tmp_path, quality, **look):
     staged = _stage(tmp_path / f'stage_{quality}')
-    v = VisualSettings(billboard_variants=3.0, **look)
+    v = plain(billboard_variants=3.0, **look)
     cards, _ = bake_runtime_textures(
         staged, tmp_path / f'stage_{quality}', tmp_path / f'rt_{quality}', workers=1, quality=quality, visual=v
     )
@@ -66,7 +67,7 @@ def _python_frame(card, key, lean, up, bake=True, tilt=None):
 )
 def test_the_pages_normal_bake_is_the_builds(page, tmp_path, quality, look):
     card = _cards(tmp_path, quality, **look)
-    consts = viewerdata.look(VisualSettings())
+    consts = viewerdata.look(plain())
     settings = [
         ('contour', 24, 0, None),
         ('contour', 24, 35, None),
@@ -141,7 +142,7 @@ def test_the_pages_maps_are_the_builds(page, tmp_path, monkeypatch):
     ):
         written.clear()
         events = []
-        look = VisualSettings(
+        look = plain(
             billboard_variants=3.0,
             normal_bake=bake,
             normal_map=mode,
@@ -196,7 +197,7 @@ def test_the_pages_maps_are_the_builds(page, tmp_path, monkeypatch):
                     smooth,
                 ],
             )
-            assert got['tiles'] == 3
+            assert got['tiles'] == 4  # (a minimum of three fills the texture's four slots)
             assert model['look']['smooth_distant_normals'] is smooth
             assert model['look']['normal_bake'] == bake
             want = written[name[:-4] + '_n.dds']
@@ -340,7 +341,7 @@ def test_the_ground_is_lit_by_the_same_shader(page):
 def test_real_grass_material_as_the_game_uses_it(page):
     """Backlight whatever the flag says and at most 1; rolloff only with the Subsurface flag; smoothness
     and specular multiplier twice where the material has wetness values (gamelight has the same)."""
-    from fo4grasslod import gamelight
+    import reference_gamelight as gamelight
 
     cases = [
         dict(backlight_power=12.5, back_lighting=False, subsurface=True, subsurface_rolloff=4.0, smoothness=1.0, specular_multiplier=1.0, wetness_spec_scale=0.25, wetness_spec_power_scale=2.0),
@@ -366,7 +367,7 @@ def test_real_grass_material_as_the_game_uses_it(page):
         for k, v in want.items():
             assert abs(got[k] - v) < 1e-9, (mat, k, got, want)
     assert page.evaluate('m => litRealMaterial(m)', cases[0])['back'] == 1.0
-    # Compare says what it used (0.2.9.71: no note about builds before 0.2.9.26, whose data it never gets).
+    # Compare says what it used.
     said = [page.evaluate('m => litRealMaterialNote(m)', m) for m in cases]
     assert (
         'backlight 1.00, light wrapped round the blades 3.9, specular × 1.00, gloss × 1.00' in said[0]
@@ -377,7 +378,7 @@ def test_real_grass_material_as_the_game_uses_it(page):
 
 def test_the_light_follows_the_weather_and_distance_controls(page):
     """litLight (what the shader gets per frame) against gamelight, for both lightings."""
-    from fo4grasslod import gamelight
+    import reference_gamelight as gamelight
 
     data = gamelight.load_lighting()
     for P in data['presets']:
@@ -416,10 +417,10 @@ def test_compare_view_of_a_build(tmp_path, monkeypatch):
     fo4edit.write_bytes(b'x')
     monkeypatch.setenv('FAKE_BUILD_MODELS', str(MODELS))
     webui = _webui(tmp_path)
-    # (the plain look the steps below were written for, not the shipped defaults of 0.2.9.31)
-    # (Brightness reference: the WebUI's Calibrated colour, each grass type's own gain, 0.2.9.84)
-    plain = {
-        **VisualSettings().to_dict(),
+    # (the plain look the steps below were written for)
+    # (Brightness reference: the WebUI's Calibrated colour, each grass type's own gain)
+    settings = {
+        **plain().to_dict(),
         'detail_strength': 1.0,
         'lod_grass_brightness': 110.0,
         'brightness_reference': 'calibrated',
@@ -427,7 +428,7 @@ def test_compare_view_of_a_build(tmp_path, monkeypatch):
     webui.SETTINGS_FILE.write_text(
         json.dumps(
             {
-                **plain,
+                **settings,
                 'fo4edit': str(fo4edit),
                 'gids': str(tmp_path / 'gids'),
                 'workers': '2',
@@ -551,7 +552,19 @@ def test_compare_view_of_a_build(tmp_path, monkeypatch):
         want = viewerdata.rebake_diffuse(
             webui.OUTPUT_DIR / '_staging' / 'Preview',
             name,
-            viewerdata.TextureLook(1.0, 150.0, (0.6, 1.0, 1.0), 0.0, 40.0, 128, 0.0, brightness_reference='calibrated'),
+            viewerdata.TextureLook(
+                1.0,
+                150.0,
+                (0.6, 1.0, 1.0),
+                0.0,
+                40.0,
+                128,
+                0.0,
+                brightness_reference='calibrated',
+                ambient_occlusion=0.0,
+                middle_darkening=0.0,
+                middle_width=30.0,
+            ),
         )
         assert levels == [[lv.shape[1], lv.shape[0]] for lv in want] and levels[-1] == [1, 1]
         assert np.array_equal(np.asarray(first, np.uint8).reshape(want[0].shape), want[0])
@@ -608,7 +621,20 @@ def test_compare_view_of_a_build(tmp_path, monkeypatch):
         want = viewerdata.rebake_diffuse(
             webui.OUTPUT_DIR / '_staging' / 'Preview',
             name,
-            viewerdata.TextureLook(1.0, 30.0, (0.6, 1.0, 1.0), 60.0, 90.0, 128, 0.0, 0.0, 'source'),
+            viewerdata.TextureLook(
+                1.0,
+                30.0,
+                (0.6, 1.0, 1.0),
+                60.0,
+                90.0,
+                128,
+                0.0,
+                0.0,
+                'source',
+                0.0,
+                middle_darkening=0.0,
+                middle_width=30.0,
+            ),
         )
         assert np.array_equal(np.asarray(first, np.uint8).reshape(want[0].shape), want[0])
         # Ambient occlusion, baked by the build and applied at any strength here.
@@ -743,13 +769,13 @@ def test_compare_view_of_a_build(tmp_path, monkeypatch):
         page.evaluate(
             "lit.look.material = {backlight: 0.36, rolloff: 4, spec_fold: 0.7, gloss_fold: 0.48}; litSyncControls(); setLitSun('sunDir', 300)"
         )
-        plain = shot()
+        unwrapped = shot()
         page.evaluate("document.getElementById('litWrap').value = '75'")
         page.dispatch_event('#litWrap', 'input')
         assert page.text_content('#litWrapV') == '75%' and page.text_content('#litState') == 'Changed from this build'
         assert 'light wrap 3.0' in page.text_content('#litMaterialNote')
         wrapped = shot()
-        assert not np.array_equal(plain, wrapped)
+        assert not np.array_equal(unwrapped, wrapped)
         # with Light wrap the shader is passed through xLODGen (specular 0, gloss x 80) and
         # every card samples one constant smooth/spec map; Specular strength is greyed out.
         assert page.evaluate('litPassthru()') is True and page.evaluate('litSharedSpecLevel()') == 0
@@ -803,7 +829,7 @@ def test_lod_shader_light_in_the_page(page):
         for reference in ('fixed', 'material'):
             for backlight in (100.0, 40.0, 0.0):
                 for wrap in (0.0, 35.0, 100.0):
-                    look = VisualSettings(backlight_reference=reference, backlight=backlight, light_wrap=wrap)
+                    look = plain(backlight_reference=reference, backlight=backlight, light_wrap=wrap)
                     want = (
                         block_light([((0, 0), {'a': 12})], {'a': card}, look)[(0, 0)]
                         if look.material_light
@@ -853,13 +879,14 @@ def test_gloss_as_in_game_in_the_page(page, tmp_path, monkeypatch):
     for spec, spread, gloss in ((35.0, 0.0, 0.12), (100.0, 100.0, 0.7), (60.0, 45.0, 0.3)):
         written.clear()
         events = []
-        look = VisualSettings(lod_specular=spec, specular_spread=spread, specular_gloss=gloss, game_gloss=True)
+        look = plain(lod_specular=spec, specular_spread=spread, specular_gloss=gloss, game_gloss=True)
         root = tmp_path / f'g{spec}'
         bake_runtime_textures(
             staged,
             tmp_path / 'stage',
             root / 'rt',
             workers=1,
+            quality='medium',
             visual=look,
             viewer_root=root / 'pv',
             events=events.append,

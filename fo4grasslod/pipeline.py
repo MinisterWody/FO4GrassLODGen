@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import functools
 from collections import deque
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, wait, FIRST_COMPLETED
 from concurrent.futures.process import BrokenProcessPool
 import multiprocessing as mp
@@ -66,6 +66,7 @@ from .staging import clear_gid_folder, CullRequest, GenerateRequest, StagedAsset
 from .staging import wait_for_removals
 from .workers import (
     WorkerSelection,
+    available_ram,
     choose_texture_worker_count,
     choose_worker_count,
     estimate_billboard_bytes,
@@ -88,17 +89,15 @@ from .shading import (
     rescale_brightness,
 )
 from .terrain import TerrainBrightness
-from .variants import MAX_VARIANTS, compose, distribute_variants, plan_row, rotate_mesh, to_atlas, variant_angles
+from .variants import compose, distribute_variants, plan_row, rotate_mesh, to_atlas, variant_angles
 from .atlas import LARGE_SIDE as LARGE_ATLAS_SIDE
 from .atlas import (
-    atlas_size,
+    ATLAS_MAX_SIDE,
     build_atlas,
-    card_polygons,
-    tidy_runtime_textures,
     write_shared_normal,
     write_shared_specular,
 )
-from .atlas import overshoot as atlas_overshoot
+from . import packing
 from .terrain import plan as terrain_plan
 from .visual import VisualSettings
 from .thinning import ThinSettings, footprint_radius, lod_folder, thin_cache
@@ -171,9 +170,9 @@ class BuildSummary:
     grass_cull: bool = False
     grass_cull_blades: int = 0
     grass_culled: int = 0
-    # of grass_culled: the blades in sealed spaces (the culling's sealed-space test, 0.2.9.78)
+    # of grass_culled: the blades in sealed spaces (the culling's sealed-space test)
     grass_sealed: int = 0
-    # of grass_culled: the hidden blades (its sky test, 0.2.9.81)
+    # of grass_culled: the hidden blades (its sky test)
     grass_hidden: int = 0
     # LOD density: what thinning.thin_cache did (ThinReport), None at 100 %.
     lod_thinning: dict | None = None
@@ -246,7 +245,7 @@ class _CellJob:
     archive_path: str
     instance_count: int
     # (backlight power, subsurface rolloff) of every shape in the cell, from block_light; None:
-    # the Backlight setting and no rolloff, as before 0.2.9.27.
+    # the Backlight setting and no rolloff.
     light: tuple[float, float] | None = None
 
 
@@ -274,18 +273,18 @@ def _init_proxy_worker(
     cards: dict[str, CardSpec],
     excluded: frozenset[str] = frozenset(),
     visual: VisualSettings | None = None,
-    world_folder: str = '',
+    world: str = '',
 ) -> None:
     global _WORKER_CARDS, _WORKER_EXCLUDED, _WORKER_VISUAL
-    if world_folder:
-        naming.use_world(world_folder)
+    if world:
+        naming.use_world(world)
     _WORKER_CARDS = cards
     _WORKER_EXCLUDED = frozenset(excluded)
     _WORKER_VISUAL = visual or VisualSettings()
 
 
-# FO4GRASSLOD_VALIDATE_NIFS=1 re-reads every written proxy NIF in full (the check every
-# cell got before 0.2.9.9). The tests read the NIFs back themselves.
+# FO4GRASSLOD_VALIDATE_NIFS=1 re-reads every written proxy NIF in full. The tests read the NIFs
+# back themselves.
 FULL_NIF_VALIDATION = os.environ.get('FO4GRASSLOD_VALIDATE_NIFS', '').strip() not in ('', '0')
 
 
@@ -518,17 +517,17 @@ class _ModelJob:
     # The model's blade brightness histogram when it can have Terrain shading (for the
     # preview, which shows that setting at any strength); None otherwise.
     blade_brightness: np.ndarray | None = None
-    # Billboard variants of this model when the build chose them (Auto), else the
-    # visual setting's. ``pad_rows``: each view's texture is as wide as the next power of two
+    # Billboard variants of this model when the build chose them, else the visual
+    # setting's minimum. ``pad_rows``: each view's texture is as wide as the next power of two
     # (a texture of its own); without, exactly as wide as its renders (it goes into the Build
     # atlas).
     variants: int | None = None
     pad_rows: bool = True
     # Where the renders run: 'cpu', or 'gpu' (gpu_render.py, falls back to the CPU).
     renderer: str = 'cpu'
-    # The worldspace whose files are written (naming.world_folder in the parent): the worker
+    # The worldspace whose files are written (naming.world_id in the parent): the worker
     # processes write its texture paths too
-    world_folder: str = field(default_factory=lambda: naming.world_folder())
+    world: str = field(default_factory=lambda: naming.world_id())
     # Brightness reference Calibrated (calibration.py): the grass cache's blade brightness factor
     # of this grass type, and once found, its gain and what it was found from
     blade_factor: float = 1.0
@@ -578,7 +577,7 @@ def drop_bake_caches(staging_root) -> int:
 
 
 def _listing(staged, gid_dir, worlds) -> dict:
-    """The cache folder's listing of ``worlds``: staging's (StagedAssets.listing, 0.2.9.77) where
+    """The cache folder's listing of ``worlds``: staging's (StagedAssets.listing) where
     it has them for this folder, else one made now."""
     have = getattr(staged, 'listing', None) or {}
     if all(w in have and Path(have[w].root) == Path(gid_dir) for w in worlds):
@@ -594,7 +593,7 @@ def _drop_bake_caches_saying(stage) -> None:
 
 def _tree_bytes(folder) -> int:
     """The bytes of the files under ``folder`` (links to folders not entered), from the folders'
-    listings: on Windows without a stat of each file (0.2.9.76)."""
+    listings: on Windows without a stat of each file."""
     total = 0
     stack = [os.fspath(folder)]
     while stack:
@@ -815,8 +814,7 @@ def _recheck_compressed(
 
     ``checks``: (file, BakedView, smooth/spec, card polygons, normal map) per texture; the views' rgba
     is updated. ``write_specular`` False (the shared smooth/spec map): the textures have
-    no _s of their own, so none is written here either (before, every texture compressed again
-    got one, which the Runtime tidy-up then removed). Returns (texels erased, texels still cut)
+    no _s of their own, so none is written here either. Returns (texels erased, texels still cut)
     per texture.
     """
     erased = [0] * len(checks)
@@ -870,8 +868,7 @@ def _lay_out(job: _ModelJob, tiles: list[list[_Tile]]) -> list:
 
 def _model_bake(job: _ModelJob, tiles: list[list[_Tile]], rows: list) -> ModelBake:
     """The bake of a model (its views and cards) from its tiles and rows, without writing a
-    file: what _finish_model returns (before the BC7 check's counts), and what Auto billboard
-    variants sizes the atlas with before any texture is written."""
+    file: what _finish_model returns (before the BC7 check's counts)."""
     model, mesh, visual, terrain = job.model, job.mesh, job.visual, job.terrain
     views = job.views
     meshes = job.meshes()
@@ -1183,6 +1180,7 @@ def _bake_billboard_model(
     *,
     renderer: str = 'cpu',
     blade_factor: float = 1.0,
+    variants: int | None = None,
 ) -> ModelBake:
     """Render, size, bake and fit every view of one model and write its D/S textures.
 
@@ -1224,6 +1222,7 @@ def _bake_billboard_model(
         blade_brightness,
         renderer=renderer,
         blade_factor=float(blade_factor),
+        variants=variants,
     )
     views = job.views
     meshes = job.meshes()
@@ -1370,7 +1369,7 @@ class _Stored:
 
 
 class _SharedRenders:
-    """A build of several worldspaces renders each grass model once (0.2.9.93).
+    """A build of several worldspaces renders each grass model once.
 
     A model's billboard renders (its tiles: every view of every variation) do not depend on the
     worldspace, only on the build's settings and, with Terrain shading, the model's terrain
@@ -1561,43 +1560,157 @@ def _select(r: _Rendered, angles: tuple[float, ...]) -> list:
     return [[r.tile(a, i) for i in range(len(r.tiles[0]))] for a in angles]
 
 
-def _row_entries(model: str, r: _Rendered, count: int) -> list:
-    """atlas.atlas_size entries of a model's textures with ``count`` variations in a row (no
-    power-of-two padding), sized from what is rendered: each view's canvas, and as the cards'
-    reach past the row, the furthest any rendered variation's card reaches past its tile on
-    each side (any of them may end up at an end of the row)."""
-    out = []
-    for i in range(len(r.tiles[0])):
-        first = r.tiles[0][i]
-        h, w = first.baked.rgba.shape[:2]
-        reach = [atlas_overshoot([row[i].card.texture_uv], w, h) for row in r.tiles]
-        out.append(((model, i), w * count, h, tuple(max(x[s] for x in reach) for s in range(4))))
-    return out
+def row_fill(count: int) -> int:
+    """Billboard variants a texture of its own holds for the width ``count`` takes: its row is as
+    wide as the next power of two (3 -> 4, 5 to 7 -> 8)."""
+    return 1 << (max(1, int(count)) - 1).bit_length()
 
 
-def plan_variant_counts(rendered: dict, look: VisualSettings, priority: list[str]) -> tuple[dict[str, int], bool, dict]:
+def _nearest(angles: tuple[float, ...], angle: float) -> int:
+    return min(range(len(angles)), key=lambda k: (abs(angles[k] - angle), k))
+
+
+class _RowPlanner:
+    """The textures of models as packing.Row, at any count of variations, from their renders
+    (_Rendered: ``tiles[k][i]``, variation k, view i). A variation not rendered yet is taken to be
+    like the rendered one nearest its angle. ``keys(model)``: each view's texture."""
+
+    def __init__(self, threshold: int, keys):
+        self.threshold = int(threshold)
+        self.keys = keys
+        self._tiles: dict = {}  # id(_Tile) -> (_Tile, packing.Tile)
+        self._rows: dict = {}  # (model, count) -> (_Rendered, rows)
+
+    def _tile(self, t) -> packing.Tile:
+        got = self._tiles.get(id(t))
+        if got is None or got[0] is not t:
+            h, w = t.baked.rgba.shape[:2]
+            uv = np.asarray(t.card.texture_uv, np.float64).reshape(-1, 2) * (w, h)
+            got = self._tiles[id(t)] = (t, packing.tile_of(t.baked.rgba[..., 3] >= self.threshold, [uv]))
+        return got[1]
+
+    def rows(self, model: str, r: _Rendered, count: int) -> list[packing.Row]:
+        got = self._rows.get((model, count))
+        if got is not None and got[0] is r:
+            return got[1]
+        views = len(r.tiles[0])
+        picked = [
+            r.tiles[r.angles.index(a) if a in r.angles else _nearest(r.angles, a)] for a in variant_angles(count, views)
+        ]
+        out = []
+        for i, key in enumerate(self.keys(model)):
+            row = [picked[k][i] for k in range(len(picked))]
+            _layout, order, _borrowed = plan_row(
+                [t.alpha for t in row], [t.card.texture_uv for t in row], threshold=self.threshold, pad=False
+            )
+            h, w = row[0].baked.rgba.shape[:2]
+            out.append(packing.Row(key, w, h, tuple(self._tile(row[k]) for k in order)))
+        self._rows[(model, count)] = (r, out)
+        return out
+
+    def all(self, rendered: dict, counts: dict) -> list[packing.Row]:
+        return [row for m in counts for row in self.rows(m, rendered[m], counts[m])]
+
+
+def _shapes(area: int, max_side: int = ATLAS_MAX_SIDE) -> list[tuple[int, int]]:
+    """The power-of-two atlas sizes of ``area`` texels, at most 4 to 1, the squarest first."""
+    sides = [2**k for k in range(4, int(np.log2(max_side)) + 1)]
+    got = [(W, area // W) for W in sides if area % W == 0 and area // W in sides]
+    got = [(W, H) for W, H in got if max(W, H) <= 4 * min(W, H)]
+    return sorted(got, key=lambda s: (max(s) / min(s), -s[0]))
+
+
+def plan_variant_counts(
+    rendered: dict, look: VisualSettings, priority: list[str], keys
+) -> tuple[dict[str, int], bool, dict]:
     """Billboard variants per model and whether the textures go into the atlas unpadded.
 
-    ``rendered``: model -> _Rendered with the setting's count (Auto: AUTO_VARIANTS_BASE).
-    Manual: every model keeps that count. Auto (with Build atlas): while the atlas stays the
-    size the base count needs, more are given by variants.distribute_variants (evenly, then in
-    ``priority`` order, most placed first). The textures are unpadded when the atlas they make
-    fits ATLAS_MAX_SIDE; otherwise the build keeps separate textures (and Auto stays at the
-    base). Returns the counts, the padding and what was planned (for the log and summary)."""
+    ``rendered``: model -> _Rendered with the minimum (Minimum billboard variants) rendered;
+    ``keys(model)``: each of its views' texture. Every model gets the minimum, and more while the
+    atlas stays the size the minimum needs (variants.distribute_variants: evenly, then in
+    ``priority`` order, most placed first). Its every shape is tried and the one that holds the
+    most variations kept. The rows are laid out by packing.py from the renders (_RowPlanner).
+    When the minimum would need an atlas larger than ATLAS_MAX_SIDE, the build keeps separate
+    textures, each as wide as the next power of two, and every model fills its rows (row_fill).
+    Returns the counts, the padding and what was planned (for the log and summary)."""
     models = [m for m in priority if m in rendered]
-    base = {m: look.variant_count for m in models}
+    base = look.variant_count
+    info = {'minimum': base}
+    planner = _RowPlanner(look.alpha_threshold, keys)
+    start = {m: base for m in models}
+    first = packing.smallest(planner.all(rendered, start)) if models else None
+    if first is None:
+        return {m: row_fill(base) for m in models}, True, {**info, 'atlas': None}
+    best = None
+    memo: dict = {}  # (packing.layout's, for the trials)
+    for W, H in _shapes(first.width * first.height):
+        if packing.layout(planner.all(rendered, start), W, H, memo) is None:
+            continue
 
-    def size(counts):
-        return atlas_size([e for m in models for e in _row_entries(m, rendered[m], counts[m])])
+        def fits(counts, W=W, H=H):
+            rows = planner.all(rendered, counts)
+            if sum(r.w * r.h * len(r.tiles) for r in rows) > W * H:
+                return False
+            return packing.layout(rows, W, H, memo) is not None
 
-    target = size(base)
-    info = {'auto': bool(look.auto_variants), 'base': look.variant_count}
-    if target is None:
-        return base, True, {**info, 'atlas': None}
-    if not look.auto_variants:
-        return base, False, {**info, 'atlas': list(target)}
-    counts = distribute_variants(models, lambda c: size(c) == target, base=look.variant_count, most=MAX_VARIANTS)
-    return counts, False, {**info, 'atlas': list(target)}
+        got = distribute_variants(models, fits, base=base)
+        if best is None or sum(got.values()) > sum(best[0].values()):
+            best = (got, (W, H))
+    counts, size = best
+    return counts, False, {**info, 'atlas': list(size)}
+
+
+# Rounds of variations rendered after the plan where the finished cards left room
+# (_fit_planned_atlas).
+GIVE_BACK_ROUNDS = 3
+
+
+def _fit_planned_atlas(
+    plan: dict, priority: list[str], rendered: dict, counts: dict, keys, threshold: int, render_more=None
+) -> tuple[dict, int, int, packing.Layout | None]:
+    """The variant counts fitted to the planned atlas with the variations as rendered.
+
+    The plan took the variations it had not rendered yet to be like their neighbours. When the
+    rows of the renders do not fit, the model with most variations (the least placed of those)
+    drops its last one, until they fit. Where they leave room, the variations that would still fit
+    are rendered (``render_more({model: count})``, which puts them in ``rendered``) and the
+    counts fitted again, for at most GIVE_BACK_ROUNDS rounds. Returns the counts, the variations
+    dropped and those added, and the layout (packing.Layout, None when even the minimum does not
+    fit, which the atlas then finds out itself)."""
+    W, H = plan['atlas']
+    base = int(plan.get('minimum', 1))
+    planner = _RowPlanner(threshold, keys)
+    counts = {m: counts[m] for m in priority if m in rendered}
+    memo: dict = {}  # (packing.layout's, for the trials)
+
+    def layout(c):
+        return packing.layout(planner.all(rendered, c), W, H, memo)
+
+    dropped = added = 0
+    made = None
+    for round_ in range(GIVE_BACK_ROUNDS + 1):
+        counts = {m: counts[m] for m in counts if m in rendered}
+        made = layout(counts)
+        while made is None:
+            live = [m for m in counts if counts[m] > base]
+            if not live:
+                return counts, dropped, added, None
+            m = max(live, key=lambda x: (counts[x], priority.index(x)))
+            counts[m] -= 1
+            dropped += 1
+            made = layout(counts)
+        if render_more is None or round_ == GIVE_BACK_ROUNDS:
+            break
+        more = distribute_variants(list(counts), lambda c: layout(c) is not None, start=counts)
+        wanted = {m: n for m, n in more.items() if n > counts[m]}
+        if not wanted:
+            break
+        render_more(wanted)
+        for m, n in wanted.items():
+            if m in rendered:
+                added += n - counts[m]
+                counts[m] = n
+    return counts, dropped, added, made
 
 
 _STAGING_PARTS = (
@@ -1614,7 +1727,7 @@ _STAGING_PARTS = (
     ('cull_waiting_for_meshes', 'of it waiting for collision meshes'),
     ('assets', 'staging the grass assets'),
 )
-# the parts of staging the grass assets (0.2.9.75), to a tenth of a second
+# the parts of staging the grass assets, to a tenth of a second
 _ASSETS_PARTS = (
     ('assets_pool_close', "the generation's and culling's workers ending"),
     ('assets_inventory', 'the cache inventory'),
@@ -1625,7 +1738,7 @@ _ASSETS_PARTS = (
     ('assets_textures', 'textures'),
     ('assets_lod_settings', "the worldspaces' LOD settings"),
 )
-# staging's time in none of its parts (0.2.9.76), to a tenth of a second
+# staging's time in none of its parts, to a tenth of a second
 _REST_PARTS = (
     ('start', 'before the load order'),
     ('generation_rest', 'generation'),
@@ -1712,7 +1825,7 @@ def timings_text(t: dict) -> str:
             f"proxies {sec(t['proxies'])}" + (f' ({sec(with_atlas)} of it alongside the atlas)' if with_atlas else '')
         )
     if 'cache_listings' in t:
-        # (on every thread; 0.2.9.76)
+        # (on every thread)
         parts.append(
             f"cache folder listings {float(t['cache_listings']):.1f} s ({t.get('cache_listing_calls', 0):.0f})"
         )
@@ -1741,18 +1854,21 @@ def calibration_lines(entries: list[dict], brightness: float) -> list[str]:
 
 
 def variant_plan_text(plan: dict) -> str:
-    """The log line of Auto billboard variants."""
+    """The log line of the billboard variants."""
     counts = plan.get('counts') or {}
-    if not plan.get('atlas'):
-        return f"Auto billboard variants: {plan.get('base', 4)} per grass type (no atlas, so no shared space to fill)"
     by = {}
     for n in counts.values():
         by[n] = by.get(n, 0) + 1
     parts = ', '.join(f'{n} for {k} grass type' + ('s' if k > 1 else '') for n, k in sorted(by.items(), reverse=True))
+    least = plan.get('minimum', 1)
+    if not plan.get('atlas'):
+        return f'Billboard variants: {parts} (at least {least} each; separate textures, each filled to its width)'
     w, h = plan['atlas']
-    text = f'Auto billboard variants: {parts} (filling the {w} x {h} atlas that {plan.get("base", 4)} each need)'
+    text = f'Billboard variants: {parts} (at least {least} each, filling the {w} x {h} atlas the minimum needs)'
     if plan.get('dropped'):
         text += f"; {plan['dropped']} dropped again where the finished cards needed more room"
+    if plan.get('added'):
+        text += f"; {plan['added']} more where the finished cards left room"
     waited = plan.get('while_waiting')
     if waited:
         text += (
@@ -1760,73 +1876,6 @@ def variant_plan_text(plan: dict) -> str:
             f" ({waited['unused']} renders left out, {waited['missing']} made after)"
         )
     return text
-
-
-def _atlas_entries(cards: dict, results: dict) -> list:
-    """atlas.atlas_size entries of the textures the bake wrote (what build_atlas will pack)."""
-    out = []
-    for m in sorted(results):
-        polys = card_polygons(m, cards[m])
-        for v in results[m].views:
-            w, h = v.canvas_width, v.canvas_height
-            out.append((v.texture, w, h, atlas_overshoot(polys.get(v.texture, []), w, h)))
-    return out
-
-
-FIT_THREADS = 8  # threads laying out the models' rows for Auto billboard variants
-
-
-def _fit_planned_atlas(plan, priority, rendered, counts, job_for, pad, on_error) -> tuple[dict, int]:
-    """Auto billboard variants: the atlas is planned from the cards of the first variations.
-    When the cards of all of them reach further and the atlas would come out larger than
-    planned, the model with most variations (the least placed of those) drops its last one,
-    until it fits. Decided on the cards alone, before any texture is written (each
-    drop wrote the model's textures again before). ``rendered``: model -> _Rendered with the
-    planned count; a model whose cards cannot be laid out goes to ``on_error(model, error)``
-    and out of ``rendered``. Returns the counts and how many variations were dropped."""
-    target = tuple(plan['atlas'])
-    counts = dict(counts)
-    cards, results = {}, {}
-
-    def lay_out(m):
-        job = job_for(m, counts[m], pad=pad)
-        tiles = _select(rendered[m], job.angles)
-        bake = _model_bake(job, tiles, _lay_out(job, tiles))
-        cards[m], results[m] = bake.card, bake
-
-    def first(m):
-        try:
-            lay_out(m)
-        except Exception as e:
-            return e
-        return None
-
-    # Every model's first layout on threads (each model's own, so the same as in turn).
-    models = list(rendered)
-    threads = max(1, min(FIT_THREADS, os.cpu_count() or 1, len(models)))
-    if threads > 1:
-        with ThreadPoolExecutor(threads, thread_name_prefix='variant-fit') as ex:
-            errors = list(ex.map(first, models))
-    else:
-        errors = [first(m) for m in models]
-    for m, e in zip(models, errors):
-        if e is not None:
-            del rendered[m]
-            cards.pop(m, None)
-            results.pop(m, None)
-            on_error(m, e)
-    dropped = 0
-    while True:
-        size = atlas_size(_atlas_entries(cards, results))
-        if size is not None and size[0] * size[1] <= target[0] * target[1]:
-            return counts, dropped
-        live = [m for m in priority if m in cards and counts[m] > 1]
-        if not live:
-            return counts, dropped
-        m = max(live, key=lambda x: (counts[x], priority.index(x)))
-        counts[m] -= 1
-        lay_out(m)
-        dropped += 1
 
 
 def _recheck_totals(bakes: dict, atlas_info: dict | None) -> dict:
@@ -1867,21 +1916,6 @@ def _recheck_report(bakes: dict, atlas_info: dict | None) -> str:
     if cut:
         text += ('; ' if erased else '') + f'{cut} texels are still cut by a card edge'
     return text
-
-
-def _remove_other_quality_textures(runtime_root: Path, bake: ModelBake) -> None:
-    """Delete this model's billboard textures left behind by a run at another quality."""
-    written = {v.texture for v in bake.views}
-    for view in (None,) + VIEW_KEYS:
-        rel = runtime_texture_path(bake.model, view)
-        if rel in written:
-            continue
-        out = runtime_root / Path(*rel.split('\\'))
-        for q in (out, out.with_name(out.stem + '_n' + out.suffix), out.with_name(out.stem + '_s' + out.suffix)):
-            try:
-                q.unlink()
-            except FileNotFoundError:
-                pass
 
 
 def _remove_model_textures(runtime_root: Path, model: str) -> None:
@@ -2050,7 +2084,7 @@ class _EarlyBakePool:
         self.asked = False  # (start_beside called)
 
     def start_beside(self, workers, renderer: str) -> None:
-        """``start`` on a thread of its own (0.2.9.76: a process start each, on staging's path
+        """``start`` on a thread of its own (a process start each, on staging's path
         before); ``take`` and ``close`` wait for it."""
         self.asked = True
         self._starting = threading.Thread(
@@ -2124,20 +2158,13 @@ class _SharedBakePool:
             pool.shutdown(wait=False, cancel_futures=True)
 
 
-class _KeptPool:
-    """A _WorkerSet that the ``with`` of a bake leaves running (_SharedBakePool)."""
+class _KeptPool(_WorkerSet):
+    """A _WorkerSet that the ``with`` of a bake leaves running (_SharedBakePool): the same set,
+    its attributes (workers, task counts, lock) shared, so the bake gives its tasks to chosen
+    workers (_Affinity) and works out gains early (_SpareCalibrations) as with a set of its own."""
 
-    def __init__(self, pool):
-        self._pool = pool
-
-    def __getattr__(self, name):
-        return getattr(self._pool, name)
-
-    def __len__(self) -> int:
-        return len(self._pool)
-
-    def __enter__(self):
-        return self
+    def __init__(self, pool: _WorkerSet):
+        self.__dict__ = pool.__dict__
 
     def __exit__(self, *exc):
         return False
@@ -2145,9 +2172,9 @@ class _KeptPool:
 
 def _worker_world(job) -> None:
     """A worker writes the files of the job's worldspace (a pool can serve several)."""
-    folder = getattr(job, 'world_folder', '')
-    if folder and folder != naming.world_folder():
-        naming.use_world(folder)
+    world = getattr(job, 'world', '')
+    if world and world != naming.world_id():
+        naming.use_world(world)
 
 
 def _finish_task(*args):
@@ -2311,14 +2338,15 @@ class _Affinity:
     - a render of a model the worker rendered lately, the earliest such, comes first;
     - else a finish or a calibration (they need no textures), or the render of a model the
       fewest workers hold;
-    - but when every model waiting is held by ``HOLD`` workers already, the worker opens the
-      next model instead (``pick`` gives no task), and so becomes one of its few.
+    - but when every model waiting is held by ``HOLD`` workers already (one), the worker opens the
+      next model instead (``pick`` gives no task).
 
-    In a simulation of the bake's two render stages this sent about 110 model textures
-    instead of 256, in the same time."""
+    In a simulation of the Commonwealth's render stages (64 models, a third of them with 4096
+    maps, 14 workers) this loaded about 560 textures, against about 930 with two holders, in the
+    same time."""
 
     RECENT = 3
-    HOLD = 2
+    HOLD = 1
     LOOK = 64  # tasks looked at, from the front of the queue
 
     def __init__(self, workers: int):
@@ -2353,6 +2381,128 @@ class _Affinity:
         return w, j
 
 
+class _SpareCalibrations:
+    """Brightness reference Calibrated with Build atlas: the grass types' gains, worked out on the
+    bake's workers (a _WorkerSet) whenever they are free, from the first renders on.
+
+    A gain needs the first variation's tiles alone (_calibration_views), which the first renders
+    make, and nothing the variant plan or its fit decides: it is the same whenever it is worked
+    out. The tasks go to workers with no task, the models with the most source triangles first,
+    from a thread of their own:
+
+    - none while a render stage has renders waiting for a worker;
+    - one worker in RESERVE is kept free of them, for the renders of the next render stage;
+    - within the RAM budget, with the render stage's renders in flight.
+
+    A render stage counts their workers as busy and their memory estimates in its budget
+    (_bake_in_processes). The last stage takes each model's task (``take``): done, still being
+    worked out, or never handed out (``close`` stops that), when it works out the gain itself."""
+
+    RESERVE = 4
+
+    def __init__(self, pool, tasks: list, estimates: dict, budget, share=None):
+        """``tasks``: (job, the first variation's tiles) of the models to calibrate."""
+        self.pool = pool
+        self.budget = budget
+        self.share = share
+        self.todo = deque(sorted(tasks, key=lambda t: (-len(t[0].mesh.triangles), t[0].model)))
+        self.cost = {job.model: estimates.get(job.model, 0) for job, _row0 in tasks}
+        self.running: dict = {}  # future -> (model, worker, handed: perf_counter, handed: time.time)
+        self.ended: dict = {}  # model -> (future, its seconds, handed: time.time, ended: time.time)
+        self.cond = threading.Condition()
+        self.waiting = False  # a render stage has renders waiting for a worker
+        self.stage_bytes = 0  # the memory estimates of its renders in flight
+        self.closed = False
+        self.thread = threading.Thread(target=self._hand_out, name='bake-calibrations', daemon=True)
+        self.thread.start()
+
+    def _busy(self) -> dict:
+        # (under the lock) worker -> its calibration's memory estimate
+        return {w: self.cost[m] for f, (m, w, _t, _s) in self.running.items() if not f.done()}
+
+    def _free_worker(self) -> int | None:
+        if self.waiting:
+            return None
+        busy = self._busy()
+        n = len(self.pool)
+        if len(busy) >= n - max(1, n // self.RESERVE):
+            return None
+        limit = self.budget() if callable(self.budget) else self.budget
+        cost = self.cost[self.todo[0][0].model]
+        if limit is not None and (busy or self.stage_bytes) and self.stage_bytes + sum(busy.values()) + cost > limit:
+            return None
+        return next((w for w in range(n) if w not in busy and not self.pool.tasks[w]), None)
+
+    def _hand_out(self) -> None:
+        with self.cond:
+            while self.todo and not self.closed:
+                w = self._free_worker()
+                if w is None:
+                    # (woken when a stage or a calibration changes something; a worker whose task
+                    # has just ended may count as busy for a moment)
+                    self.cond.wait(0.5)
+                    continue
+                job, row0 = self.todo.popleft()
+                # (the views an earlier worldspace drew; or drawn here, and kept for later ones)
+                measured = self.share.measured(job) if self.share is not None else None
+                keep = self.share is not None and measured is None and self.share.wants(job)
+                try:
+                    fut = self.pool.submit_to(w, _calibrate_task, job, row0, measured, keep)
+                except (RuntimeError, BrokenProcessPool):
+                    return  # (the workers have been shut down: the bake has failed)
+                self.running[fut] = (job.model, w, time.perf_counter(), time.time())
+                fut.add_done_callback(self._ended)
+
+    def _ended(self, fut) -> None:
+        with self.cond:
+            model, _w, t0, sent = self.running.pop(fut)
+            self.ended[model] = (fut, time.perf_counter() - t0, sent, time.time())
+            self.cond.notify_all()
+
+    def busy(self) -> dict:
+        """Worker -> the memory estimate of its calibration, for the workers working one out."""
+        with self.cond:
+            return self._busy()
+
+    def futures(self) -> list:
+        with self.cond:
+            return [f for f in self.running if not f.done()]
+
+    def stage_state(self, waiting: bool = False, in_flight: int = 0) -> None:
+        """What the render stage running needs: whether it has renders waiting for a worker,
+        and the memory estimates of those in flight (none of either when none runs)."""
+        with self.cond:
+            self.waiting, self.stage_bytes = waiting, in_flight
+            self.cond.notify_all()
+
+    def close(self) -> None:
+        """No more are handed out (those being worked out go on)."""
+        with self.cond:
+            self.closed = True
+            self.cond.notify_all()
+        self.thread.join()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+    def take(self, model: str):
+        """``model``'s task: (future, worker or None when it has ended, handed: perf_counter,
+        handed: time.time, ended: time.time or None), or None when it was never handed out."""
+        with self.cond:
+            got = self.ended.pop(model, None)
+            if got is not None:
+                fut, seconds, sent, ended = got
+                return fut, None, time.perf_counter() - seconds, sent, ended
+            for fut, (m, w, t0, sent) in self.running.items():
+                if m == model:
+                    return fut, w, t0, sent, None
+        return None
+
+
 def _bake_in_processes(
     models,
     job_for,
@@ -2365,10 +2515,10 @@ def _bake_in_processes(
     *,
     given: dict | None = None,
     render_only: bool = False,
-    keep_tiles: dict | None = None,
     executor=None,
     task_seconds: dict | None = None,
     share: _SharedRenders | None = None,
+    spare: _SpareCalibrations | None = None,
 ) -> None:
     """Bake ``models`` on worker processes, one task per render (model x view x variation).
 
@@ -2389,7 +2539,7 @@ def _bake_in_processes(
     Two stages (with Build atlas): ``render_only`` renders every tile but writes
     nothing, handing ``accept(model, rendered)`` a _Rendered; ``given`` (model -> _Rendered)
     gives a later run the tiles already rendered (by angle), which renders only the others.
-    ``keep_tiles`` (dict) receives every finished model's _Rendered. ``executor``: a pool
+    ``executor``: a pool
     to use (and leave running) instead of one of its own. ``task_seconds`` (dict) gets the
     seconds of every task, under 'render', 'calibrate' and 'finish' (the time from handing it
     to a worker to its result).
@@ -2401,19 +2551,25 @@ def _bake_in_processes(
     ``share`` (a build of several worldspaces, _SharedRenders): the tiles and calibration views
     of the worldspaces before this one are taken from it as from ``given``; every model's tiles,
     once all there, and its calibration views go to it for the worldspaces after this one.
+
+    ``spare`` (_SpareCalibrations, on ``executor``): the workers working out a gain are busy and
+    their memory estimates count in the budget; a render stage tells it whether renders are
+    waiting. A model's gain is its task there when it was handed out (awaited as the
+    CALIBRATE task).
     """
     ready = deque()  # (model, view index, variation) renders, (model, None, None) finishes
     states: dict[str, _ModelProgress] = {}
     pending = {}  # future -> (model, view index, variation, bytes)
     started = {}  # future -> when it was handed over
     handed = {}  # the same, as time.time(): the worker's clock for the task's span
+    returned = {}  # future -> when its result came back (time.time), for a spare calibration's
     worker_of = {}  # future -> the worker it was given to (a _WorkerSet)
 
     def spans(kind, span, fut):
         # how the task's time splits: handed over, worked, handed back
+        now = returned.pop(fut, None) or time.time()
         if task_seconds is None or not span:
             return
-        now = time.time()
         sent = handed.pop(fut, None)
         start, end = span
         if sent is not None:
@@ -2484,7 +2640,18 @@ def _bake_in_processes(
             accept(model, _Rendered(st.job.angles, st.tiles, st.canvas, st.shape))
         elif st.job.calibrated and st.job.calibration is None:
             # Calibrated: the grass type's gain first (its textures are written with it)
-            ready.appendleft((model, CALIBRATE, 0))
+            got = spare.take(model) if spare is not None else None
+            if got is None:
+                ready.appendleft((model, CALIBRATE, 0))
+                return
+            # (worked out while the workers were free, or being worked out)
+            fut, w, t0, sent, ended = got
+            pending[fut] = (model, CALIBRATE, 0, 0)
+            if w is not None:
+                worker_of[fut] = w
+            started[fut], handed[fut] = t0, sent
+            if ended is not None:
+                returned[fut] = ended
         else:
             # One task per view: a model's views are written side by side.
             ready.extendleft((model, None, v) for v in range(len(st.views) - 1, -1, -1))
@@ -2496,6 +2663,16 @@ def _bake_in_processes(
         affinity = _Affinity(len(ex)) if isinstance(ex, _WorkerSet) else None
 
         def fill():
+            if spare is None:
+                place()
+                return
+            # (the calibrations' thread hands out nothing meanwhile)
+            with spare.cond:
+                place()
+                if render_only:
+                    spare.stage_state(bool(ready) or next_model < len(models), in_flight)
+
+        def place():
             nonlocal next_model, in_flight
             while len(pending) < workers:
                 if not ready:
@@ -2504,10 +2681,11 @@ def _bake_in_processes(
                     next_model += 1
                     start(models[next_model - 1])
                     continue
+                calibrating = spare.busy() if spare is not None else {}
                 if affinity is None:
                     w, j = None, 0
                 else:
-                    busy = set(worker_of.values())
+                    busy = set(worker_of.values()) | set(calibrating)
                     idle = [x for x in range(len(ex)) if x not in busy]
                     w, j = affinity.pick(ready, idle, states, next_model < len(models))
                     if w is None:
@@ -2520,7 +2698,8 @@ def _bake_in_processes(
                 st = states[model]
                 cost = 0 if i is None else estimates[model]
                 limit = budget() if callable(budget) else budget
-                if limit is not None and pending and in_flight + cost > limit:
+                more = sum(calibrating.values())
+                if limit is not None and (pending or more) and in_flight + more + cost > limit:
                     return
                 del ready[j]
                 submit = ex.submit if w is None else partial(ex.submit_to, w)
@@ -2550,11 +2729,17 @@ def _bake_in_processes(
                 handed[fut] = time.time()
                 in_flight += cost
 
+        def calibrating() -> tuple:
+            # the spare calibrations a stage with tasks waiting waits for too: they free workers
+            return tuple(spare.futures()) if spare is not None and ready else ()
+
         try:
             fill()
-            while pending:
-                done, _ = wait(tuple(pending), return_when=FIRST_COMPLETED)
+            while pending or calibrating():
+                done, _ = wait(tuple(pending) + calibrating(), return_when=FIRST_COMPLETED)
                 for fut in done:
+                    if fut not in pending:
+                        continue  # (a spare calibration ended: its worker is free)
                     model, i, k, cost = pending.pop(fut)
                     worker_of.pop(fut, None)
                     in_flight -= cost
@@ -2598,8 +2783,6 @@ def _bake_in_processes(
                         except Exception as e:
                             fail(model, e)
                             continue
-                        if keep_tiles is not None:
-                            keep_tiles[model] = _Rendered(st.job.angles, st.tiles, st.canvas, st.shape)
                         del states[model]
                         if events:
                             for event in held:
@@ -2629,8 +2812,13 @@ def _bake_in_processes(
                         complete(model, st)
                 fill()
         except BaseException:
+            if spare is not None:
+                spare.close()
             ex.shutdown(wait=True, cancel_futures=True)
             raise
+        finally:
+            if spare is not None and render_only:
+                spare.stage_state()
 
 
 def bake_runtime_textures(
@@ -2718,8 +2906,7 @@ def bake_runtime_textures(
     (_GpuCheck; a build of several worldspaces does it in the first one's bake).
 
     ``plan_waits`` (optional): True while ``before_plan`` would still wait. Then the
-    variations every model gets whatever the plan's priority (floor_variant_counts) are
-    rendered first, while it waits.
+    variations a plan with the placements as staged gives are rendered while it waits.
 
     ``share`` (a build of several worldspaces): the renders and calibration views the
     worldspaces before this one kept (_SharedRenders) are taken instead of made again, and this
@@ -2757,8 +2944,11 @@ def bake_runtime_textures(
     estimates = {
         m: _estimate_model_bytes(m, staged, staging_root, quality, base_size, look.render_divisor) for m in models
     }
+    # Without Build atlas every model's textures are as wide as the next power of two, and its
+    # variations fill them (row_fill); with it the bake starts from the minimum.
+    fill = None if use_atlas else row_fill(look.variant_count)
     # One task per render: every view of every variation of every model.
-    renders = len(models) * len(quality_views(quality, AXIS_VIEWS[0])) * look.variant_count
+    renders = len(models) * len(quality_views(quality, AXIS_VIEWS[0])) * (fill or look.variant_count)
     selection = choose_texture_worker_count(
         workers, renders, reserve_fraction=worker_ram_reserve, model_bytes=[estimates[m] for m in models]
     )
@@ -2786,6 +2976,8 @@ def bake_runtime_textures(
 
     def job_for(model, variants: int | None = None, pad: bool = True) -> _ModelJob:
         mesh = staged.meshes[model]
+        if variants is None:
+            variants = fill
         # Calibrated: the grass cache's blade brightness
         blade = (
             _calibration.blade_factor(
@@ -2857,7 +3049,13 @@ def bake_runtime_textures(
             j.blade_brightness,
             renderer=j.renderer,
             blade_factor=j.blade_factor,
+            variants=j.variants,
         )
+
+    def texture_keys(model) -> list[str]:
+        views = tuple(quality_views(quality, default_view(staged.meshes[model])))
+        own = len(views) > 1
+        return [runtime_texture_path(model, v.lower() if own else None) for v in views]
 
     completed = 0
 
@@ -2877,7 +3075,6 @@ def bake_runtime_textures(
             return
         if bake.model != expected:
             raise ValueError('billboard worker result mismatch')
-        _remove_other_quality_textures(texture_root, bake)
         announce(expected, bake)
         if progress:
             progress('bake', completed, len(models), expected)
@@ -2954,12 +3151,13 @@ def bake_runtime_textures(
                 )
         lap('renders')
     else:
-        # With Build atlas the bake has two stages: every model's setting count
-        # (Auto: 4) is rendered first, which settles every texture's size and how far its
-        # cards reach; then the variant counts (Auto) and whether the textures go into the
-        # atlas unpadded are planned; then only the variations still missing are rendered.
-        # Auto then fits the counts to the planned atlas from the cards alone, and every model
-        # is written once with its final count. One worker pool serves all of it.
+        # With Build atlas the bake has two stages: every model's minimum is rendered first,
+        # which settles every texture's size and how far its cards reach; then the variant
+        # counts and whether the textures go into the atlas unpadded are planned; then only the
+        # variations still missing are rendered. The counts are then fitted to the planned
+        # atlas with the renders (more rendered where they leave room), and every model is
+        # written once with its final count. One worker pool serves all of it; with Brightness
+        # reference Calibrated it works out the gains from the first renders on whenever it is free.
         first: dict = {}
         full: dict = {}
 
@@ -2991,7 +3189,7 @@ def bake_runtime_textures(
             held = held_bytes() if callable(held_bytes) else held_bytes
             return max(0, budget - int(held or 0))
 
-        with (early or _WorkerSet(selection.chosen)) if multi else nullcontext() as pool:
+        with (early or _WorkerSet(selection.chosen)) if multi else nullcontext() as pool, ExitStack() as later:
             if multi:
                 _bake_in_processes(
                     models,
@@ -3018,6 +3216,18 @@ def bake_runtime_textures(
                     if progress:
                         progress('render', i, len(models), model)
             lap('first_renders')
+            # Calibrated: the gains are worked out from here on while the workers are free
+            spare = None
+            if multi and calibrated and isinstance(pool, _WorkerSet):
+                spare = later.enter_context(
+                    _SpareCalibrations(
+                        pool,
+                        [(job_for(m), list(first[m].tiles[0])) for m in models if m in first],
+                        estimates,
+                        None if budget is None else first_budget,
+                        share,
+                    )
+                )
             # While LOD density still runs, the variations are rendered as the plan
             # would have them with the placements as staged (the cards before LOD density
             # thins them): its priority only orders who gets the last few, so the plan is
@@ -3028,7 +3238,7 @@ def bake_runtime_textures(
             if multi and callable(plan_waits) and plan_waits():
                 before = getattr(staged, 'placements', {}) or {}
                 guess = plan_variant_counts(
-                    first, look, sorted(first, key=lambda m: (-int(before.get(m.lower(), 0)), m))
+                    first, look, sorted(first, key=lambda m: (-int(before.get(m.lower(), 0)), m)), texture_keys
                 )[0]
                 if all(guess[m] <= look.variant_count for m in guess):
                     guess = None
@@ -3049,6 +3259,7 @@ def bake_runtime_textures(
                     executor=pool,
                     task_seconds=tasks,
                     share=share,
+                    spare=spare,
                 )
                 lap('variations_waiting')
             if before_plan is not None:
@@ -3058,7 +3269,7 @@ def bake_runtime_textures(
                 lap('waiting_for_lod_density')
             placed = getattr(staged, 'placements', {}) or {}
             priority = sorted(first, key=lambda m: (-int(placed.get(m.lower(), 0)), m))
-            counts, pad, variant_plan = plan_variant_counts(first, look, priority)
+            counts, pad, variant_plan = plan_variant_counts(first, look, priority, texture_keys)
             rest = [m for m in models if m in first and (mid is None or m in mid)]
             if guess is not None:
                 variant_plan['while_waiting'] = {
@@ -3081,6 +3292,7 @@ def bake_runtime_textures(
                     executor=pool,
                     task_seconds=tasks,
                     share=share,
+                    spare=spare,
                 )
             else:
                 for i, model in enumerate(rest, 1):
@@ -3099,14 +3311,54 @@ def bake_runtime_textures(
             if mid is not None:
                 mid.clear()
             lap('more_variations')
-            if look.auto_variants and variant_plan.get('atlas'):
-                counts, variant_plan['dropped'] = _fit_planned_atlas(
-                    variant_plan, priority, full, counts, job_for, pad, model_failed
+            atlas_layout = None
+            if variant_plan.get('atlas'):
+
+                def render_more(wanted):
+                    # the variations the finished cards left room for, as the ones above
+                    more: dict = {}
+                    if multi:
+                        _bake_in_processes(
+                            list(wanted),
+                            lambda m: job_for(m, wanted[m], pad=pad),
+                            estimates,
+                            selection.chosen,
+                            budget,
+                            took(more),
+                            strict=failed is None,
+                            given=full,
+                            render_only=True,
+                            executor=pool,
+                            task_seconds=tasks,
+                            share=share,
+                            spare=spare,
+                        )
+                        for model in wanted:
+                            if model not in more:  # (its render failed: it is left out)
+                                full.pop(model, None)
+                    else:
+                        for model in wanted:
+                            try:
+                                job = job_for(model, wanted[model], pad=pad)
+                                more[model] = _render_all(
+                                    job, _Given.of(full[model], share.rendered(job) if share is not None else None)
+                                )
+                                if share is not None:
+                                    share.keep(job, more[model])
+                            except Exception as e:
+                                full.pop(model, None)
+                                model_failed(model, e)
+                    full.update(more)
+
+                counts, variant_plan['dropped'], variant_plan['added'], atlas_layout = _fit_planned_atlas(
+                    variant_plan, priority, full, counts, texture_keys, look.alpha_threshold, render_more
                 )
                 lap('variant_fit')
             done = [m for m in rest if m in full]
             if progress:
                 progress('write', 0, len(done), '')
+            if spare is not None:
+                spare.close()  # (the rest are worked out beside the textures' writing)
             if multi:
                 _bake_in_processes(
                     done,
@@ -3121,6 +3373,7 @@ def bake_runtime_textures(
                     executor=pool,
                     task_seconds=tasks,
                     share=share,
+                    spare=spare,
                 )
             else:
                 for model in done:
@@ -3159,7 +3412,6 @@ def bake_runtime_textures(
         if atlas_info is not None:
             atlas_info['variants'] = variant_plan
     write_shared_normal(runtime_root, plain=not look.bake_normals)
-    built = False
     if use_atlas:
         if progress:
             progress('atlas', 0, 1, '')
@@ -3175,16 +3427,14 @@ def bake_runtime_textures(
             shared_specular=look.shared_specular,
             timings=marks,
             on_cards=on_cards,
+            size=tuple(variant_plan['atlas']) if variant_plan and variant_plan.get('atlas') else None,
+            layout=atlas_layout,
         )
-        built = made.built
         if atlas_info is not None:
             atlas_info.update(asdict(made))
         lap('atlas')
         if progress:
             progress('atlas', 1, 1, '')
-    tidy_runtime_textures(
-        runtime_root, models, atlas_built=built, normal_maps=look.normal_maps, shared_specular=look.shared_specular
-    )
     if look.shared_specular:
         write_shared_specular(runtime_root, gloss=look.shared_gloss_level)
     if gpu_check is not None:
@@ -3266,14 +3516,19 @@ def _write_proxy_ba2(
     progress=None,
     excluded: frozenset[str] = frozenset(),
     visual: VisualSettings | None = None,
+    processes=None,
 ):
-    """The proxy NIFs and the build BA2. Rust code (proxy_rust): the library writes
-    them on threads; with the Rust code setting 'check' it writes a copy beside the Python's,
-    which the build uses, and the two are compared byte for byte."""
+    """The proxy NIFs and the build BA2, and the workers that built them: (index, counters,
+    WorkerSelection). Rust code (proxy_rust): the library writes them on ``selection.chosen``
+    threads; with the Rust code setting 'check' it writes a copy beside the Python's, which the
+    build uses, and the two are compared byte for byte. The Python build runs on the worker
+    processes ``processes()`` gives (default: ``selection``)."""
     look = visual or VisualSettings()
     use = rust.mode()
+    python = processes or (lambda: selection)
     if use == 'off':
-        return _write_proxy_ba2_python(output, jobs, cards, selection, progress, excluded, look)
+        used = python()
+        return (*_write_proxy_ba2_python(output, jobs, cards, used, progress, excluded, look), used)
     output = Path(output)
     target = output if use == 'on' else output.with_name(output.name + '.rust')
     got, reason = None, ''
@@ -3288,11 +3543,12 @@ def _write_proxy_ba2(
     tn = time.perf_counter() - t
     if use == 'on' and got is not None:
         rust.record('proxies', verdict='used', rust_seconds=tn, cells=len(jobs), threads=selection.chosen)
-        return got
+        return (*got, selection)
     if got is None:  # (before the Python build, which may stop the build)
         rust.record('proxies', verdict=f'python: {reason}', rust_seconds=tn)
     t = time.perf_counter()
-    index, counters = _write_proxy_ba2_python(output, jobs, cards, selection, progress, excluded, look)
+    used = python()
+    index, counters = _write_proxy_ba2_python(output, jobs, cards, used, progress, excluded, look)
     tp = time.perf_counter() - t
     if got is None:
         rust.record('proxies', verdict=f'python: {reason}', python_seconds=tp, rust_seconds=tn)
@@ -3311,7 +3567,7 @@ def _write_proxy_ba2(
             threads=selection.chosen,
             **fields,
         )
-    return index, counters
+    return index, counters, used
 
 
 def _write_proxy_ba2_python(
@@ -3367,7 +3623,7 @@ def _write_proxy_ba2_python(
             with ProcessPoolExecutor(
                 max_workers=selection.chosen,
                 initializer=_init_proxy_worker,
-                initargs=(cards, excluded, visual or VisualSettings(), naming.world_folder()),
+                initargs=(cards, excluded, visual or VisualSettings(), naming.world_id()),
                 mp_context=mp.get_context('spawn'),
             ) as ex:
 
@@ -3471,6 +3727,7 @@ def build_commonwealth(
     excluded: dict[str, str] | None = None,
     visual: VisualSettings | None = None,
     held_bytes: int = 0,
+    ram_seen: int | None = None,
     world: str = WORLDSPACE,
     lod=None,
     plugin: str = '',
@@ -3485,7 +3742,9 @@ def build_commonwealth(
 
     ``excluded`` ({model key: reason}) lists models left out of the build; their
     placements are counted in ``excluded_instances`` and get no geometry. ``held_bytes``:
-    memory that something running alongside takes (Auto workers leave it free). ``lod``: the
+    memory that something running alongside takes (Auto workers leave it free);
+    ``ram_seen``: the RAM available as read before it started (workers.available_ram()).
+    ``lod``: the
     worldspace's LODSettings (its LOD blocks); ``plugin``: the plugin that defines it, which names
     its options file (lodgen.options_name).
     """
@@ -3562,7 +3821,20 @@ def build_commonwealth(
     refs = [ref for _, ref, count, _ in cells if count]
     total8 = sum(count for _p, _r, count, _s in cells8)
 
-    selection = choose_worker_count(workers, counts or [0], reserve_fraction=worker_ram_reserve, held_bytes=held_bytes)
+    def choose(threads: bool) -> WorkerSelection:
+        return choose_worker_count(
+            workers,
+            counts or [0],
+            reserve_fraction=worker_ram_reserve,
+            held_bytes=held_bytes,
+            available=ram_seen,
+            threads=threads,
+        )
+
+    # (the Rust code builds the proxies on threads of this process; the Python build, also the
+    # one after a Rust build that gave up, on processes)
+    threads = rust.mode() == 'on'
+    selection = choose(threads)
     if worker_status:
         worker_status(selection)
     build_ba2 = out / build_ba2_name(world)
@@ -3581,9 +3853,20 @@ def build_commonwealth(
         if progress:
             progress(i, n, name, size, counters)
 
-    _, counters = _write_proxy_ba2(
-        build_ba2, jobs, cards, selection, progress=count_levels, excluded=skip, visual=visual
+    _, counters, used = _write_proxy_ba2(
+        build_ba2,
+        jobs,
+        cards,
+        selection,
+        progress=count_levels,
+        excluded=skip,
+        visual=visual,
+        processes=(lambda: choose(False)) if threads else None,
     )
+    if used is not selection:
+        selection = used
+        if worker_status:
+            worker_status(selection)
     if level8:
         c4 = {k: per_level[4].get(k, 0) for k in counters}
         c8 = {k: per_level[8].get(k, 0) for k in counters}
@@ -3807,8 +4090,8 @@ class _LodDensity:
     """LOD density on a thread of its own, so it runs alongside the first billboard
     renders, or from the asset staging on (``early``); ``finish()`` waits
     for it and applies what it chose. Below 100 % it writes the LOD's thinned copy of the cache
-    to ``<stage>/LodGrass`` and counts each model's placements from it (Auto billboard variants
-    ranks the models by them). With LOD level LOD4 and LOD8 it also writes the LOD8 level's
+    to ``<stage>/LodGrass`` and counts each model's placements from it (the billboard variants
+    rank the models by them). With LOD level LOD4 and LOD8 it also writes the LOD8 level's
     copy (``<stage>/LodGrass8``, see _LodRun); ``folder8`` is the cache the LOD8 proxies are
     built from."""
 
@@ -3938,8 +4221,8 @@ class _LodDensity:
 
 class _InOrder:
     """Work on a thread of its own, in the order it is given: a worldspace's Compare-view
-    patches, written beside the bake instead of on its path (0.2.9.75: 0.4-0.5 s before the
-    variant plan, and as long again after the bake). ``join`` waits for all of it and raises its
+    patches, written beside the bake instead of on its path (0.4-0.5 s before the variant plan,
+    and as long again after the bake). ``join`` waits for all of it and raises its
     first error; ``seconds``: how long the work took."""
 
     def __init__(self, name: str = 'viewer-patches'):
@@ -3980,7 +4263,8 @@ def _write_viewer_patches(
     """For the 3D preview's Compare view: per model, placements from the grass cache cell
     where it is densest (viewerdata.patch). Returns how many were written. A model without
     such a cell (or whose cell cannot be read) gets none; the preview says so. ``counts``:
-    billboard variants per model when the bake chose them (Auto), else the setting's.
+    billboard variants per model as the bake chose them, else what a texture of its own holds
+    for the minimum (row_fill).
     ``masks`` (LOD density): per cache file, which placements the LOD keeps. ``cells``
     (optional): the cells read so far, kept for the next call on the same cache."""
     written = 0
@@ -3999,7 +4283,7 @@ def _write_viewer_patches(
             data = viewerdata.patch(
                 cells[name],
                 model,
-                (counts or {}).get(model, look.variant_count),
+                (counts or {}).get(model, row_fill(look.variant_count)),
                 _terrain_for(model, mesh, staged, look),
                 keep=(masks or {}).get(name),
             )
@@ -4072,6 +4356,12 @@ def _report_excluded(model: str, reason: str, events=None) -> None:
 # diffuse, smooth/spec and normal mip chains, each texture's own chains and the compressed
 # payloads (about 20 bytes; counted with room).
 ATLAS_BYTES_PER_TEXEL = 24
+
+
+def _alongside_part(seconds: float, started: float, bake_end: float) -> float:
+    """The part of the proxy build (``seconds`` from ``started``) done before the bake ended at
+    ``bake_end``: all of it when it finished first. The rest is the build's time after the bake."""
+    return min(seconds, max(0.0, bake_end - started))
 
 
 class _ProxiesAlongside:
@@ -4164,8 +4454,7 @@ def _world_view(staged: StagedAssets, world: str) -> StagedAssets:
 
 def _totals_event(summary: BuildSummary, parts: list) -> dict:
     """The WebUI's Mesh statistics at the end of a build: the meshes of every grass model once
-    (a model several worldspaces use has the same billboards in each, 0.2.9.93: before, counted
-    per worldspace), and the triangles and vertices of every LOD level together (LOD4 and LOD8
+    (a model several worldspaces use has the same billboards in each), and the triangles and vertices of every LOD level together (LOD4 and LOD8
     with LOD level ticked)."""
     unique: dict = {}
     for _w, _s, bakes in parts:
@@ -4338,6 +4627,18 @@ def run_full_build(
         raise ValueError(
             f'Brightness must be between {BRIGHTNESS_MIN:g}% and {BRIGHTNESS_MAX:g}%, got {lod_grass_brightness}'
         )
+    # Output\Runtime starts empty: the earlier build's textures and culled cache and
+    # xLODGen's LOD go, so xLODGen's output in it is always this build's
+    from .staging import reset_runtime
+
+    left = reset_runtime(runtime)
+    if left:
+        shown = ', '.join(str(f.relative_to(runtime)) for f in left[:5]) + (', ...' if len(left) > 5 else '')
+        print(
+            f'WARNING: {len(left)} file{"s" if len(left) != 1 else ""} in Output\\Runtime could not be removed '
+            f'(open in another program?) and stay{"s" if len(left) == 1 else ""}: {shown}',
+            flush=True,
+        )
     # The progress bar: every step's estimated cost, refined as the build learns the sizes.
     meter = meter or _progress.NoMeter()
     gpu_likely = str(renderer).lower() == 'gpu' and _gpu_installed()
@@ -4410,13 +4711,12 @@ def run_full_build(
 
     def on_culled(world, cache_dir, meshes):
         # (with generation and culling: as soon as the worldspace is culled, while the others
-        # are culled and the assets staged; the first worldspace's 0.2.9.73, the others' 0.2.9.74)
+        # are culled and the assets staged)
         start_early(world, cache_dir, meshes)
 
     def on_workers_free():
         # the bake's workers start as soon as staging's have ended, on a thread, while the assets
-        # are staged (0.2.9.77; before, once the grass meshes were read: the first bake then began
-        # before its workers were ready)
+        # are staged, so they are ready when the first bake begins
         early_bake.start_beside(workers, renderer)
 
     def on_meshes(cache_dir, meshes):
@@ -4461,7 +4761,7 @@ def run_full_build(
         )
     # several worldspaces: one set of bake workers serves every bake
     bake_pool = _SharedBakePool(early_bake) if several else early_bake
-    # several worldspaces: a model's renders are made once (0.2.9.93)
+    # several worldspaces: a model's renders are made once
     share = _SharedRenders.plan(stage / SHARED_RENDERS_DIR, staged, built, look) if several else None
     for model, reason in staged.excluded.items():
         _report_excluded(model, reason, events)
@@ -4586,7 +4886,7 @@ def run_full_build(
         plugin = wc.plugin if wc is not None else ''
         lod_settings = wc.lod if wc is not None else None
 
-        def proxies(folder, final_cards, progress_fn, status_fn, excluded_now, held=0):
+        def proxies(folder, final_cards, progress_fn, status_fn, excluded_now, held=0, seen=None):
             return build_commonwealth(
                 folder,
                 final_cards,
@@ -4598,6 +4898,7 @@ def run_full_build(
                 excluded=excluded_now,
                 visual=visual,
                 held_bytes=held,
+                ram_seen=seen,
                 world=world,
                 lod=lod_settings,
                 plugin=plugin,
@@ -4609,6 +4910,9 @@ def run_full_build(
             lod.written()  # (the proxies read the LOD's copy of the cache)
             excluded_now = {**view.excluded, **{m: r for m, r in failed.items() if m in view.meshes}}
             held = int(atlas_size[0]) * int(atlas_size[1]) * ATLAS_BYTES_PER_TEXEL + others_held()
+            # (read now, before the atlas is composed: the proxies choose their workers after
+            # reading the cache, when the atlas may already have taken some of what ``held`` counts)
+            seen = available_ram()
             alongside.start(
                 lambda: proxies(
                     lod.folder,
@@ -4617,6 +4921,7 @@ def run_full_build(
                     alongside.gate(worker_status),
                     excluded_now,
                     held,
+                    seen,
                 )
             )
 
@@ -4674,9 +4979,16 @@ def run_full_build(
             bake_pool.close()
             if share is not None:
                 share.close()
+                if share.bytes:
+                    bake_timings['shared_renders_bytes'] = float(share.bytes)
+                    say(
+                        'billboards',
+                        f'Billboard renders kept for the later worldspaces: {share.bytes / 1073741824:.2f} GB '
+                        'in Output\\_staging, now removed',
+                    )
             # The decoded source textures and the AO depth renders are only the bake's: about 2 GB
             # that stayed in the staging folder until the next build. Removed on a thread while the
-            # build finishes (0.2.9.76).
+            # build finishes.
             dropping.submit(_drop_bake_caches_saying, stage)
         lod_done()
         lod.written()
@@ -4703,20 +5015,19 @@ def run_full_build(
             else:
                 say('billboards', f"Kept separate grass textures: no atlas, {atlas_info.get('reason')}")
         plan = (atlas_info or {}).get('variants')
-        if plan and plan.get('auto'):
-            if plan.get('atlas') and atlas_info.get('built'):
-                # The Compare view's patches with each model's own count.
-                patches.submit(
-                    _write_viewer_patches,
-                    stage / 'Preview',
-                    gid_dir,
-                    view,
-                    look,
-                    plan['counts'],
-                    masks=thin_masks,
-                    world=world,
-                    cells=patch_cells,
-                )
+        if plan:
+            # The Compare view's patches with each model's own count.
+            patches.submit(
+                _write_viewer_patches,
+                stage / 'Preview',
+                gid_dir,
+                view,
+                look,
+                plan['counts'],
+                masks=thin_masks,
+                world=world,
+                cells=patch_cells,
+            )
             say('billboards', variant_plan_text(plan))
         bc7_check = _recheck_totals(bills, atlas_info) if _texconv.active() else None
         if bc7_check:
@@ -4741,7 +5052,7 @@ def run_full_build(
         if alongside.thread is not None:
             summary = alongside.join()
             wt['proxies'] = alongside.seconds
-            wt['proxies_alongside_atlas'] = max(0.0, t_bake_end - alongside.started)
+            wt['proxies_alongside_atlas'] = _alongside_part(alongside.seconds, alongside.started, t_bake_end)
         else:
             summary = proxies(lod_gid_dir, cards, proxy_progress(progress), worker_status, excluded)
             wt['proxies'] = time.perf_counter() - t_proxies

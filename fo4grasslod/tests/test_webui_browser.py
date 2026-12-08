@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from fo4grasslod.visual import VisualSettings
+import plain_look
 
 pytestmark = pytest.mark.browser
 playwright_api = pytest.importorskip('playwright.sync_api')
@@ -111,8 +111,8 @@ def test_full_build_in_the_browser(tmp_path, monkeypatch):
     fo4edit.write_bytes(b'x')
     monkeypatch.setenv('FAKE_BUILD_MODELS', str(MODELS))
     webui = _webui(tmp_path)
-    # (the plain look the steps below were written for, not the shipped defaults of 0.2.9.31)
-    plain = {**VisualSettings().to_dict(), 'detail_strength': 1.0, 'lod_grass_brightness': 110.0}
+    # (the plain look the steps below were written for)
+    plain = {**plain_look.plain().to_dict(), 'detail_strength': 1.0, 'lod_grass_brightness': 110.0}
     webui.SETTINGS_FILE.write_text(
         json.dumps(
             {**plain, 'fo4edit': str(fo4edit), 'gids': str(tmp_path / 'gids'), 'workers': '2', 'quality': 'high'}
@@ -169,7 +169,7 @@ def test_full_build_in_the_browser(tmp_path, monkeypatch):
         page.click('#startBtn')
         seen = []
         assert _wait_for_build(page, seen=seen) == 'complete', page.text_content('#log')
-        # The bar only goes forward, with one text of what the build does (0.2.9.70).
+        # The bar only goes forward, with one text of what the build does.
         shown = [p for p, _t in seen]
         assert shown == sorted(shown) and shown[-1] == 100, seen
         assert all('\n' not in t for _p, t in seen) and page.locator('#phase').count() == 0
@@ -342,17 +342,21 @@ def test_help_window_and_shipped_defaults(tmp_path):
         page.hover('h1')  # (no help there)
         page.wait_for_timeout(2400)
         assert page.is_hidden('#helpWindow')
-        # The shipped defaults and Auto billboard variants.
+        # The shipped defaults; Minimum billboard variants is a plain slider.
         sent = page.evaluate('payload()')
-        assert (sent['variants_auto'], sent['build_atlas'], sent['normal_bake'], sent['light_wrap']) == (
-            True,
+        assert (sent['billboard_variants'], sent['build_atlas'], sent['normal_bake'], sent['light_wrap']) == (
+            '4',
             True,
             'off',
             '100',
         )
+        assert 'variants_auto' not in sent and page.query_selector('#variants_auto') is None
         assert (sent['lod_grass_brightness'], sent['cull_grass']) == ('100', 'strong')
         assert sent['brightness_reference'] == 'calibrated'
-        assert page.is_disabled('#billboard_variants') and page.is_enabled('#variants_auto')
+        assert page.is_enabled('#billboard_variants')
+        page.hover('label[for="billboard_variants"]')
+        assert page.text_content('#helpWindow').startswith('Minimum billboard variants')
+        page.hover('h1')
         # the GPU renderer, with nothing on the page calling a setting experimental
         assert page.is_checked('#renderer') and sent['renderer'] == 'gpu'
         page.uncheck('#renderer')
@@ -373,9 +377,6 @@ def test_help_window_and_shipped_defaults(tmp_path):
         page.hover('label[for="renderer"]')
         assert 'Ticked (GPU, the default)' in page.text_content('#helpWindow')
         page.hover('h1')
-        page.uncheck('#variants_auto')
-        assert page.is_enabled('#billboard_variants') and page.evaluate('payload().variants_auto') is False
-        page.check('#variants_auto')
         # The groups of the Advanced settings, in order.
         assert [t.lower() for t in page.locator('details.advanced .subhead').all_text_contents()] == [
             'diffuse',
@@ -417,8 +418,6 @@ def test_help_window_and_shipped_defaults(tmp_path):
         assert 'Greyed out: Cache generation is off' in help_text and 'Default: Strong' in help_text
         assert 'Medium also removes the grass sealed' in help_text
         page.hover('h1')
-        # (0.2.9.82: one level instead of the Sealed spaces and Hidden grass switches)
-        assert page.query_selector('#cull_sealed') is None and page.query_selector('#cull_hidden') is None
         assert [o.text_content() for o in page.query_selector_all('#cull_grass option')] == [
             'Off',
             'Light',
@@ -443,10 +442,9 @@ def test_help_window_and_shipped_defaults(tmp_path):
 
 
 def test_dropped_variants_written_once_and_wide_rows_in_the_preview(tmp_path, monkeypatch):
-    """Auto billboard variants may drop variants again where the finished cards need more room
-    . Since 0.2.9.35 that is decided before any texture is written, so every texture is
-    written once (0.2.9.32 made the panel follow a second write). The rows are not a power of
-    two wide, and the 3D preview draws them (WebGL 2)."""
+    """The billboard variants' fit may drop variants again where the finished cards need more
+    room. That is decided before any texture is written, so every texture is written once. The
+    rows are not a power of two wide, and the 3D preview draws them (WebGL 2)."""
     sys.path.insert(0, str(FAKE_BUILD.parent))
     try:
         import synthetic_assets

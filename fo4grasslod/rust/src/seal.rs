@@ -1,5 +1,5 @@
-//! The sealed-space test of one cell: `sealed.py` (0.2.9.78; per-side margins and the
-//! undecided answer, 0.2.9.80; the sky test, hidden grass, 0.2.9.81; lighter, 0.2.9.83).
+//! The sealed-space test of one cell: `sealed.py` (per-side margins, the undecided answer, and
+//! the sky test for hidden grass).
 //!
 //! The cubes are made solid by the same tests on the same cubes as `sealed.Grid`: land below
 //! the column's lowest corner, `box_triangle_overlap` over each triangle's box of cubes (the cube
@@ -14,11 +14,11 @@
 //! The sky test (`Grid.sky_out`) walks each of the given directions from a cube's centre, cube
 //! by cube, as `sealed.Grid.sky_out` does; it stops counting once `need` lines have got out (the
 //! answer is then the same). Its result is kept per cube. A line asks only the cubes it crosses
-//! (`cube_solid`, the tests `fill` makes for those cubes), not whole columns (0.2.9.83).
+//! (`cube_solid`, the tests `fill` makes for those cubes), not whole columns.
 //!
 //! The bodies whose boxes reach a column are listed per column (CSR of indices into one list
 //! of bodies); the highest cube they reach in a column is worked out only where a blade
-//! stands (0.2.9.83).
+//! stands.
 //!
 //! Arithmetic is numpy's, in numpy's order (see cull.rs).
 

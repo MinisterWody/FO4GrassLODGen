@@ -9,11 +9,14 @@ bytes of a block depend on its 16 texels alone, wherever it sits in whichever im
 The atlas's base level is the models' own base levels side by side, and texconv compressed each
 of those into the model's own file earlier in the build. Those blocks are read back from the
 files. Only the blocks whose texels differ from what a file was made from, and the room between
-the textures, go to texconv: each distinct block once, side by side in one strip image.
+the textures, go to texconv: each distinct block once, side by side in one strip image. When the
+BC7 check erases texels of the atlas, the atlas is compressed again the same way: the blocks of
+the textures erased in, and the levels past those assembled texture by texture, go to texconv,
+and every other block keeps the bytes of the atlas's file (atlas._kept_blocks).
 
-Rust code setting: 'check' compresses the whole texture as before, the strip in the same run,
-and compares; 'on' compresses the strip only, with a few of the reused blocks in it again: when
-texconv gives other bytes for any of those, the base level is compressed whole after all; 'off'
+Rust code setting: 'check' compresses the whole texture as before, the strips in the same run,
+and compares; 'on' compresses the strips only, with a few of the reused blocks in them again: when
+texconv gives other bytes for any of those, the texture is compressed whole after all; 'off'
 reuses nothing."""
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ SAMPLE_CANDIDATES = 4096  # unchanged blocks of a texture written again the samp
 
 @dataclass
 class Reuse:
-    """Known compressed bytes of some blocks of a base level."""
+    """Known compressed bytes of some blocks of a level."""
 
     known: np.ndarray  # (H/4, W/4) bool
     blocks: np.ndarray  # (H/4, W/4, 16) uint8: the bytes, where known
@@ -43,7 +46,7 @@ class Reuse:
 
 @dataclass
 class Plan:
-    """What goes to texconv for a base level with a Reuse: the strip and where its blocks go."""
+    """What goes to texconv for a level with a Reuse: the strip and where its blocks go."""
 
     unknown: np.ndarray  # flat block indices of the level that are not known
     inverse: np.ndarray  # strip block of each of them
@@ -142,7 +145,7 @@ def _gather(level: np.ndarray, r: np.ndarray, c: np.ndarray) -> np.ndarray:
 
 
 def plan(level: np.ndarray, reuse: Reuse) -> Plan:
-    """The strip for a base level: its unknown blocks, each distinct one once, then the samples."""
+    """The strip for a level: its unknown blocks, each distinct one once, then the samples."""
     w4 = level.shape[1] // 4
     unknown = np.flatnonzero(~reuse.known.ravel())
     r, c = np.divmod(unknown, w4)
@@ -153,8 +156,8 @@ def plan(level: np.ndarray, reuse: Reuse) -> Plan:
 
 
 def assemble(reuse: Reuse, p: Plan, payload: bytes) -> tuple[bytes, bool]:
-    """The base level's compressed bytes from the reused blocks and the strip's, and whether texconv
-    gave the samples the bytes that are reused for them."""
+    """A level's compressed bytes from the reused blocks and the strip's, and whether texconv gave
+    the samples the bytes that are reused for them."""
     got = np.frombuffer(payload, np.uint8).reshape(-1, 16)
     out = reuse.blocks.reshape(-1, 16).copy()
     out[p.unknown] = got[: p.distinct][p.inverse]
@@ -164,7 +167,7 @@ def assemble(reuse: Reuse, p: Plan, payload: bytes) -> tuple[bytes, bool]:
 
 
 def where_different(a: bytes, b: bytes, reuse: Reuse) -> str:
-    """Where two base levels' bytes first differ, for the parity report."""
+    """Where two levels' bytes first differ, for the parity report."""
     x = np.frombuffer(a, np.uint8).reshape(-1, 16)
     y = np.frombuffer(b, np.uint8).reshape(-1, 16)
     if x.shape != y.shape:
@@ -179,9 +182,9 @@ def where_different(a: bytes, b: bytes, reuse: Reuse) -> str:
 
 
 def pick_samples(region: np.ndarray, ok: np.ndarray, r0: int, c0: int, k: int = SAMPLES) -> list:
-    """Up to ``k`` known blocks of a model texture's part of the level to compress again: those with
-    the widest spread of texel values in a few evenly spaced block rows (block rows and columns of
-    the level)."""
+    """Up to ``k`` known blocks of a part of a level (a model texture's, or a band of lines) to
+    compress again: those with the widest spread of texel values in a few evenly spaced block rows
+    (block rows and columns of the level)."""
     view = block_view(np.ascontiguousarray(region, np.uint8))
     h4 = view.shape[0]
     rows = sorted({int(i) for i in np.linspace(0, h4 - 1, min(SAMPLE_ROWS, h4))})

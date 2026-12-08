@@ -1,5 +1,4 @@
-"""Blended materials, edge colour bleeding, vertex colours and the second UV set
-(group B of the 0.2.9.6 audit; section numbers refer to the report)."""
+"""Blended materials, edge colour bleeding, vertex colours and the second UV set."""
 
 import dataclasses
 import struct
@@ -35,7 +34,7 @@ def test_blended_material_bakes_with_coverage_like_alpha_test(tmp_path):
     def share(d):
         return float((d[..., 3] > 0).mean())
 
-    # Before 0.2.9.8 a blended source counted every fragment, like an opaque one.
+    # A blended source does not count every fragment, as an opaque one does.
     assert np.array_equal(blended[..., 3] > 0, tested[..., 3] > 0)
     assert share(opaque) > 2 * share(blended)
     # An unusable AlphaTestRef on a blended material falls back to 128.
@@ -107,7 +106,7 @@ def test_written_textures_have_no_black_edges(tmp_path):
     from fo4grasslod.naming import runtime_texture_path
 
     staged = _stage(tmp_path / 'stage')
-    bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1)
+    bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, quality='medium')
     rel = runtime_texture_path(MODEL)
     path = tmp_path / 'rt' / rel.replace('\\', '/')
     with Image.open(path) as im:

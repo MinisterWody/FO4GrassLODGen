@@ -7,9 +7,23 @@ import pytest
 
 from fo4grasslod import gid as G
 from fo4grasslod import grassgen, thinning, viewerdata, visual
-from fo4grasslod.thinning import ThinSettings, eliminate, neighbour_pairs, thin_cache
+from fo4grasslod.thinning import NEIGHBOUR_CELLS, ThinSettings, _Grid, eliminate, thin_cache
+import plain_look
 
 R = 40.0  # footprint radius of the test grass
+
+
+def neighbour_pairs(x: np.ndarray, y: np.ndarray, reach: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Every pair (i < j in the input order) closer than ``reach``: (i, j, distance), from the
+    build's own grid; the fast paths' pairs are checked against it."""
+    empty = (np.empty(0, np.int32), np.empty(0, np.int32), np.empty(0, np.float64))
+    if len(x) < 2 or reach <= 0:
+        return empty
+    grid = _Grid(x, y, reach)
+    found = [piece for dx, dy in NEIGHBOUR_CELLS for piece in grid.pairs(dx, dy)]
+    if not found:
+        return empty
+    return tuple(np.concatenate([f[k] for f in found]) for k in range(3))
 
 
 def _thin_for_lod(gid_dir, stage, staged, look, status=None):
@@ -210,7 +224,7 @@ def test_thin_cache_writes_the_lod_copy_and_leaves_other_grass_alone(tmp_path):
 
 
 def test_settings():
-    plain, shipped = visual.VisualSettings(), visual.shipped()
+    plain, shipped = plain_look.plain(), visual.VisualSettings()
     assert plain.lod_density == 100.0 and not plain.thinning
     assert shipped.lod_density == 75.0 and shipped.thinning
     t = ThinSettings.from_visual(shipped)
@@ -277,12 +291,12 @@ def test_pipeline_builds_the_lod_from_the_thinned_copy(tmp_path):
     stage = tmp_path / '_staging'
     seen = []
     folder, report, masks = _thin_for_lod(
-        str(src), stage, staged, visual.shipped(), lambda phase, msg: seen.append(msg)
+        str(src), stage, staged, visual.VisualSettings(), lambda phase, msg: seen.append(msg)
     )
     assert Path(folder) == stage / thinning.LOD_FOLDER and report.kept == round(0.75 * gx.size)
-    assert staged.placements['landscape\\grass\\meadow.nif'] == report.kept  # Auto variants ranks by these
+    assert staged.placements['landscape\\grass\\meadow.nif'] == report.kept  # the variant plan ranks by these
     assert any(m.startswith('LOD density: kept') for m in seen)
     assert G.read_gid(src / 'Commonwealthx0000y0000.gid').instance_count == gx.size  # source untouched
     assert G.read_gid(Path(folder) / 'Commonwealthx0000y0000.gid').instance_count == report.kept
     # 100 %: no copy, the LOD is built from the cache itself.
-    assert _thin_for_lod(str(src), stage, staged, visual.VisualSettings(), None) == (str(src), None, None)
+    assert _thin_for_lod(str(src), stage, staged, plain_look.plain(), None) == (str(src), None, None)

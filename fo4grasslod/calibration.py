@@ -1,10 +1,10 @@
-"""Calibrated brightness (0.2.9.88): each grass type's LOD brightness matched to its full grass, both
+"""Calibrated brightness: each grass type's LOD brightness matched to its full grass, both
 drawn and lit as the game draws and lights them, looking toward the sun.
 
 Brightness reference Calibrated makes every LOD texture ``Brightness % x gain`` of its source
 colour, where ``gain`` is found here for the grass type on its own. Brightness is then a master
 for all grass, 100 % the match. The build's own settings decide how the LOD reacts to light; the
-calibration measures the LOD they make. (0.2.9.86 set those settings itself; that is gone.)
+calibration measures the LOD they make.
 
 How the gain is found. A patch of the grass type is drawn twice, as the game draws it:
 
@@ -33,7 +33,7 @@ The distances are the pair that gives back the user's eye picks in game (dried g
 its source colour, at most 68; beach grass about 115 %): the near full grass at 4,000 units and the
 LOD where it begins in game, 10,000 (with uGridsToLoad 5 the loaded cells end 8,192 to 12,288 units
 away), seen from the same two camera heights as before. On the user's build that gives dried grass
-long 67 / 62 % and beach grass 119 / 105 % (project doc audit-0.2.9.87: the distance sweep).
+long 67 / 62 % and beach grass 119 / 105 %.
 
 Why toward the sun with the wind across: the full grass bends in the wind and its look changes
 with where the wind and the sun are against the view; the LOD does not change, so one gain can
@@ -82,7 +82,7 @@ FULL_TUFTS = 70
 # density is a performance setting, and the brightness does not follow it (the shipped LOD density)
 LOD_DENSITY = 75.0
 # the camera's heights above the grass, in game units: about 1,834 and 3,464 (the full grass seen
-# 17 and 30 degrees from above at 6,000 units, as up to 0.2.9.87)
+# 17 and 30 degrees from above at 6,000 units)
 CAMERA_HEIGHTS = (6000.0 * math.tan(math.radians(17.0)), 6000.0 * math.tan(math.radians(30.0)))
 # (full grass, LOD) heights of the view above the horizon, in degrees: from each camera height, the
 # full grass at FULL_GRASS_DISTANCE and the LOD at LOD_DISTANCE
@@ -578,7 +578,7 @@ class FullGrass:
         tid = tb[py, px]
         w0, w1 = wb[py, px, 0], wb[py, px, 1]
         uv = _interp(UV, tris, tid, w0, w1)
-        # (without the blade brightness: calibrate() puts ``self.blade`` on it, _terms)
+        # (without the blade brightness: solve puts ``self.blade`` on it, _terms)
         albedo = cd.sample_linear_rgb(uv, lam[tid]) * _interp(vc, tris, tid, w0, w1)
         face = _front(P, tris, to_cam)[tid]
         Ni, Ti, Bi = (_interp(a, tris, tid, w0, w1) for a in (N, T, B))
@@ -684,7 +684,7 @@ class LodCards:
         a_of = arm[tid]
         lev = lam[tid]
         k = len(tid)
-        # (the albedo as sampled, in float32: calibrate() puts ``self.blade`` on it there, _terms)
+        # (the albedo as sampled, in float32: solve puts ``self.blade`` on it there, _terms)
         albedo, nt, sp = np.zeros((k, 3), np.float32), np.zeros((k, 3)), np.zeros((k, 2))
         face = _front(P, tris, to_cam)[tid]
         mat = self.material
@@ -776,7 +776,7 @@ def _view(obj, pts, yaw, s, elevation, azimuth, top):
 
 @dataclass(slots=True)
 class Pixels:
-    """The pixels of one view that calibrate() compares (an even sample of the grass in the
+    """The pixels of one view that the calibration compares (an even sample of the grass in the
     window): their G-buffer values without the blade brightness, and the unit vector to the
     camera."""
 
@@ -818,10 +818,10 @@ def occlusion_ratio() -> float:
 
 @dataclass(slots=True)
 class Measured:
-    """What calibrate() compares, drawn once (measure): per view the pixels of the full grass and
+    """What the calibration compares, drawn once (measure): per view the pixels of the full grass and
     of the LOD (None: the view shows no grass of one of them), and the share of the window each
     covers. Without the blade brightness, so the gain can be worked out again for another one
-    (solve): a build of several worldspaces draws a grass type once (0.2.9.93), and each
+    (solve): a build of several worldspaces draws a grass type once, and each
     worldspace's grass cache gives it its own blade brightness."""
 
     views: list
@@ -831,7 +831,7 @@ class Measured:
 
 
 def measure(full: FullGrass, lod: LodCards, *, lod_density: float = LOD_DENSITY) -> Measured:
-    """Draw every view of calibrate() (its module text) and keep the pixels it compares."""
+    """Draw every view of the calibration (the module text) and keep the pixels it compares."""
     t0 = time.perf_counter()
     pts, yaw, s = placements()
     fsel = _subset(len(pts), FULL_TUFTS)
@@ -904,10 +904,3 @@ def solve(m: Measured, full_blade: float = 1.0, lod_blade: float = 1.0) -> Resul
         note,
         luminance,
     )
-
-
-def calibrate(full: FullGrass, lod: LodCards, *, lod_density: float = LOD_DENSITY) -> Result:
-    """The gain at which the LOD's grass (``lod``'s textures as made) gives off as much light,
-    pixel for pixel, as the full grass's, looking toward the sun (the module text), each with its
-    blade brightness (``blade``) on its albedo."""
-    return solve(measure(full, lod, lod_density=lod_density), full.blade, lod.blade)

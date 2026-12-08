@@ -213,19 +213,6 @@ button:disabled {
 .is-off select {
   pointer-events: none;
 }
-.range-control.variants-control {
-  grid-template-columns: auto 1fr 54px;
-}
-/* Only part of a row greyed out (Billboard variants with Auto on: the slider, not the switch). */
-.part-off input[type='range'],
-.part-off .range-value {
-  opacity: 0.45;
-  pointer-events: none;
-}
-.auto-toggle {
-  gap: 6px;
-  color: var(--label);
-}
 /* The help window: top left of the page, or of the 3D view in the preview. It
    appears at once and fades over 2 s after the pointer (or focus) leaves the setting. */
 .help-window {

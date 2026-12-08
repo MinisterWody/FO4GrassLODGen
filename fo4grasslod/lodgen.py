@@ -15,10 +15,9 @@ def options_name(plugin: str = 'Fallout4', worldspace: str = 'Commonwealth') -> 
 # The Commonwealth's (the worldspace built by default)
 OPTIONS_NAME = options_name()
 # Light wrap: xLODGen writes its own shader for object LOD and copies only the backlight
-# power over from ours, so the subsurface rolloff (the wrap) was lost. Models whose path contains a
-# PassThruMeshMask keep their own shader. Every proxy of a worldspace lives under its folder
-# (naming.cells_folder) and nothing else does; this is the Commonwealth's.
-PASSTHRU_MASK = 'fo4grasslod\\commonwealth\\cells\\'
+# power over from ours, so the subsurface rolloff (the wrap) would be lost. Models whose path
+# contains the PassThruMeshMask keep their own shader: the mask is the worldspace's proxy folder
+# (naming.cells_folder), which holds every proxy of the worldspace and nothing else.
 
 
 def _f(v: float) -> str:

@@ -70,25 +70,16 @@ def main(argv=None):
     )
     ap.add_argument(
         '--cull-grass',
-        nargs='?',
-        const='light',
         default=None,
         choices=CULL_LEVELS,
         metavar='LEVEL',
         help=f'Grass cache culling (only with --generate-gid): off, light, medium or strong (default '
-        f'{shipped.CULL_GRASS}; --cull-grass alone is light). It removes grass that cannot be seen from the '
+        f'{shipped.CULL_GRASS}). It removes grass that cannot be seen from the '
         'generated grass cache before any LOD is made; the culled cache goes to Output/Runtime/Grass, so '
         'the game uses it too. light: blades standing inside roads, rocks, rubble and buildings (No Grass '
         'In Objects\' test); medium: also the grass sealed inside buildings that cannot be entered and inside big '
         'rocks; strong: also grass under cover that sees almost none of the sky (report: '
         'Output/cull_report.json, with the places and console commands to each)',
-    )
-    ap.add_argument(
-        '--no-cull-grass',
-        dest='cull_grass',
-        action='store_const',
-        const='off',
-        help='The same as --cull-grass off',
     )
     ap.add_argument(
         '--cull-config',
@@ -119,7 +110,6 @@ def main(argv=None):
     )
     ap.add_argument(
         '--rust',
-        '--native',  # its old name, still read
         dest='rust',
         choices=('check', 'on', 'off'),
         default='on',
@@ -239,7 +229,7 @@ def main(argv=None):
     print(f'LOD detail strength: {args.detail_strength:g}', flush=True)
     print(f'Brightness: {args.lod_grass_brightness:g}% of the {visual.brightness_reference} colour', flush=True)
     print(
-        f'LOD look: {"auto" if visual.variants_auto else f"{visual.billboard_variants:g}"} billboard variants, '
+        f'LOD look: at least {visual.variant_count} billboard variants, '
         f'tint {visual.tint_r:g}/{visual.tint_g:g}/{visual.tint_b:g}, '
         f'ambient occlusion {visual.ambient_occlusion:g}%, '
         f'base darkening {visual.base_darkening:g}% over {visual.darkening_height:g}%, '
@@ -570,7 +560,7 @@ def main(argv=None):
         else:
             print(f"Grass texture atlas: not built, {atlas.get('reason')}; separate textures kept", flush=True)
         plan = atlas.get('variants')
-        if plan and plan.get('auto') and untold(variant_plan_text(plan)):
+        if plan and untold(variant_plan_text(plan)):
             print(variant_plan_text(plan), flush=True)
     if bc7_check and untold(bc7_check['message']):
         print(bc7_check['message'], flush=True)

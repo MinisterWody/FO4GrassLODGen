@@ -157,18 +157,19 @@ def _peak_counter():
     import threading
     import time
 
-    lock, now, peak = threading.Lock(), [0], [0]
+    lock, now, peak, started = threading.Lock(), [0], [0], []
 
     def work(x):
         with lock:
             now[0] += 1
             peak[0] = max(peak[0], now[0])
+            started.append(x)
         time.sleep(0.004 * (x % 4))
         with lock:
             now[0] -= 1
-        return {'x': x}
+        return {'x': x, 'culled': x}
 
-    return work, peak
+    return work, peak, started
 
 
 def test_culling_on_a_larger_pool_runs_at_most_its_workers(monkeypatch):
@@ -177,18 +178,25 @@ def test_culling_on_a_larger_pool_runs_at_most_its_workers(monkeypatch):
 
     from fo4grasslod import grasscull as gc
 
-    work, peak = _peak_counter()
+    # the heaviest cells first, at most 3 at once; the results in the cells' order
+    work, peak, started = _peak_counter()
+    jobs = [SimpleNamespace(n=i) for i in range(60)]
+    weights = [(i * 37) % 60 for i in range(60)]
+    seen = []
+    ended = gc._Ended(60, lambda *a: seen.append(a))
     with ThreadPoolExecutor(8) as pool:
-        assert [r['x'] for r in gc._bounded(pool, work, range(60), 3)] == list(range(60))
-    assert 2 <= peak[0] <= 3
+        got = [r['x'] for r in gc._heaviest_first(pool, lambda job: work(job.n), jobs, weights, 3, ended)]
+    assert got == list(range(60)) and 2 <= peak[0] <= 3
+    assert started[:3] == sorted(range(60), key=lambda i: -weights[i])[:3]
+    assert ended.count == 60 and ended.culled == sum(range(60)) and seen[-1] == ('cull', 60, 60, sum(range(60)))
     # the cells started as their meshes are ready: in order, at most 3 at once
-    work, peak = _peak_counter()
+    work, peak, _started = _peak_counter()
     monkeypatch.setattr(gc, '_cull', lambda job: work(job.n))
     placements = SimpleNamespace(models=['a.nif', 'b.nif'])
     jobs = [SimpleNamespace(n=i, model=np.array([i % 2])) for i in range(50)]
     asked = []
     phases = {}
     with ThreadPoolExecutor(8) as pool:
-        got = [r['x'] for r in gc._as_ready(jobs, placements, asked.append, pool, phases, limit=3)]
+        got = [r['x'] for r in gc._as_ready(jobs, placements, asked.append, pool, phases, gc._Ended(50), limit=3)]
     assert got == list(range(50)) and len(asked) == 50 and 2 <= peak[0] <= 3
     assert 'waiting_for_meshes' in phases

@@ -19,8 +19,7 @@ class MaterialRecord:
     two_sided: bool
     tile_u: bool
     tile_v: bool
-    # FO4 lighting-material texture slots. Appended to preserve compatibility
-    # with the older positional constructor used by a few tools/tests.
+    # FO4 lighting-material texture slots ('' when the material names none).
     normal: str = ''
     specular: str = ''
     model_space_normals: bool = False

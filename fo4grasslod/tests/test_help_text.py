@@ -9,7 +9,7 @@ HELP = json.loads((Path(__file__).resolve().parents[1] / 'data' / 'help.json').r
 
 
 def test_every_visual_setting_has_help():
-    names = {o.name for o in visual.OPTIONS} - {'tint_r', 'tint_g', 'tint_b', 'variants_auto'}
+    names = {o.name for o in visual.OPTIONS} - {'tint_r', 'tint_g', 'tint_b'}
     assert names <= set(HELP)
     assert {'tint', 'quality', 'base_size', 'detail_strength', 'lod_grass_brightness'} <= set(HELP)
     for key, h in HELP.items():
@@ -20,7 +20,7 @@ def test_every_visual_setting_has_help():
 def test_defaults_in_the_help_are_the_shipped_ones():
     for o in visual.OPTIONS:
         h = HELP.get(o.name)
-        if not h or 'default' not in h or o.name == 'billboard_variants':
+        if not h or 'default' not in h:
             continue
         if o.name in visual.SWITCHES:
             assert h['default'] == ('on' if o.default else 'off'), o.name
@@ -31,7 +31,7 @@ def test_defaults_in_the_help_are_the_shipped_ones():
         else:
             # (choices by the words the page shows: 'detail' is "Source detail")
             assert o.default.lower()[:4] in h['default'].lower(), (o.name, h['default'])
-    assert HELP['billboard_variants']['default'] == ('Auto' if visual.shipped().variants_auto else '4')
+    assert HELP['billboard_variants']['title'] == 'Minimum billboard variants'
     assert HELP['quality']['default'].lower() == defaults.QUALITY
     assert HELP['detail_strength']['default'] == f'{defaults.DETAIL_STRENGTH:g}'
     assert HELP['lod_grass_brightness']['default'].startswith(f'{defaults.LOD_GRASS_BRIGHTNESS:g}%')

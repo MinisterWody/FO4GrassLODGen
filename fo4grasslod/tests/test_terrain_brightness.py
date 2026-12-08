@@ -10,7 +10,8 @@ from fo4grasslod.geometry import CardSpec, CellProxyGeometry, ProxyShape, build_
 from fo4grasslod.gid import read_gid
 from fo4grasslod.source_nif import read_source_mesh
 from fo4grasslod.staging import inventory_gid_models
-from fo4grasslod.visual import VisualSettings, from_mapping
+from fo4grasslod.visual import from_mapping
+from plain_look import plain
 
 MODEL = 'Landscape\\Grass\\TestGrass.nif'
 
@@ -124,7 +125,7 @@ def test_source_flag_follows_the_shader_not_the_colour_values(tmp_path):
 
 
 def test_setting_defaults_and_range():
-    assert VisualSettings().terrain_brightness == 0.0  # off by default's in-game test
+    assert plain().terrain_brightness == 0.0  # off by default's in-game test
     assert from_mapping({'terrain_brightness': '100'}, strict=True).terrain_brightness == 100.0
     with pytest.raises(ValueError, match='Terrain shading'):
         from_mapping({'terrain_brightness': 120}, strict=True)

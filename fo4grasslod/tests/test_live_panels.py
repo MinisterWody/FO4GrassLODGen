@@ -206,7 +206,13 @@ def test_quad_and_rectangle_cards_report_four_vertices(tmp_path):
         staged = _stage(tmp_path / name / 'stage', tapered=(name == 'plain'))
         events = []
         cards, _ = bake_runtime_textures(
-            staged, tmp_path / name / 'stage', tmp_path / name / 'rt', workers=1, events=events.append, **kwargs
+            staged,
+            tmp_path / name / 'stage',
+            tmp_path / name / 'rt',
+            workers=1,
+            quality='medium',
+            events=events.append,
+            **kwargs,
         )
         mesh = next(e for e in events if e['type'] == 'mesh')
         assert mesh['shape'] == shape and mesh['vertices'] == 4 and len(mesh['texture_uv']) == 4
@@ -256,6 +262,7 @@ def _full_build(tmp_path, monkeypatch, *, meshes_seen=None, placements=False, **
 
     monkeypatch.setattr(pipeline, 'stage_active_assets', fake_stage)
     events = []
+    kwargs.setdefault('quality', 'medium')
     summary = run_full_build('fake.exe', 'fake.pas', gids, tmp_path / 'out', workers=1, events=events.append, **kwargs)
     return summary, events
 
@@ -329,7 +336,9 @@ def test_full_build_without_a_listener_is_unchanged(tmp_path, monkeypatch):
         return _stage(tmp_path / 'b' / 'out' / '_staging')
 
     monkeypatch.setattr(pipeline, 'stage_active_assets', stage_silently)
-    silent = run_full_build('fake.exe', 'fake.pas', tmp_path / 'a' / 'gids', tmp_path / 'b' / 'out', workers=1)
+    silent = run_full_build(
+        'fake.exe', 'fake.pas', tmp_path / 'a' / 'gids', tmp_path / 'b' / 'out', workers=1, quality='medium'
+    )
     a = json.loads((tmp_path / 'a' / 'out' / 'build_summary.json').read_text())
     b = json.loads((tmp_path / 'b' / 'out' / 'build_summary.json').read_text())
     for volatile in (
@@ -457,7 +466,7 @@ def test_webui_serves_only_textures_the_build_reported(tmp_path):
     runtime = webui.OUTPUT_DIR / 'Runtime'
     with webui.JOB.lock:
         webui.JOB.begin_job()
-    bake_runtime_textures(staged, tmp_path / 'stage', runtime, workers=1, events=webui.JOB.add_event)
+    bake_runtime_textures(staged, tmp_path / 'stage', runtime, workers=1, quality='medium', events=webui.JOB.add_event)
     texture = next(e for e in webui.JOB.snapshot()['events'] if e['type'] == 'texture')
     dds_file = runtime / Path(*texture['texture'].split('\\'))
     secret = runtime / 'textures' / 'terrain' / 'commonwealth' / 'objects' / 'not_reported.dds'

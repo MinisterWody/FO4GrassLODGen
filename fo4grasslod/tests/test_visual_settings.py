@@ -19,9 +19,10 @@ from test_vertex_colors import MODEL, cell_file
 
 
 def test_defaults_and_validation():
-    # the options' defaults are the shipped ones; VisualSettings() stays the plain look.
+    # one set of defaults: the options' and VisualSettings()'s, the build tested in game
     v = visual.from_mapping({}, strict=True)
-    assert v == visual.shipped() != visual.VisualSettings()
+    assert v == visual.VisualSettings()
+    assert all(getattr(v, o.name) == o.default for o in visual.OPTIONS)
     assert (v.lod_specular, v.backlight, v.alpha_threshold, v.light_wrap, v.normal_bake) == (
         0.0,
         100.0,
@@ -29,20 +30,13 @@ def test_defaults_and_validation():
         100.0,
         'off',
     )
-    assert (v.variants_auto, v.build_atlas, v.sort_blades, v.game_gloss, v.normal_map) == (
-        True,
+    assert (v.variant_count, v.build_atlas, v.sort_blades, v.game_gloss, v.normal_map, v.lean_deg) == (
+        4,
         True,
         True,
         True,
         'detail',
-    )
-    p = visual.VisualSettings()
-    assert (p.lod_specular, p.backlight, p.alpha_threshold, p.lean_deg, p.variants_auto) == (
-        35.0,
-        100.0,
-        128,
         None,
-        False,
     )
     assert visual.from_mapping({'normal_bake': 'LEAN', 'lean_angle': '30'}, strict=True).lean_deg == 30.0
     with pytest.raises(ValueError, match='Base darkening'):
@@ -50,7 +44,7 @@ def test_defaults_and_validation():
     with pytest.raises(ValueError, match='Normal bake'):
         visual.from_mapping({'normal_bake': 'sphere'}, strict=True)
     # Non-strict loading (saved settings) falls back to defaults instead of failing.
-    assert visual.from_mapping({'tint_r': 'x', 'alpha_cutoff': 999}, strict=False) == visual.shipped()
+    assert visual.from_mapping({'tint_r': 'x', 'alpha_cutoff': 999}, strict=False) == visual.VisualSettings()
 
 
 def test_cli_round_trip():
@@ -70,11 +64,12 @@ def test_cli_round_trip():
     ap = argparse.ArgumentParser()
     visual.add_arguments(ap)
     assert visual.from_args(ap.parse_args([str(x) for x in visual.cli_arguments(v)])) == v
-    assert visual.from_args(ap.parse_args([])) == visual.shipped()
-    # Switches that are on by default can be turned off; a count given turns Auto off.
+    assert visual.from_args(ap.parse_args([])) == visual.VisualSettings()
+    # Switches that are on by default can be turned off.
     got = visual.from_args(ap.parse_args(['--no-build-atlas', '--no-sort-blades', '--billboard-variants', '6']))
-    assert (got.build_atlas, got.sort_blades, got.variants_auto, got.billboard_variants) == (False, False, False, 6.0)
-    assert visual.from_args(ap.parse_args(['--billboard-variants', '6', '--variants-auto'])).variants_auto is True
+    assert (got.build_atlas, got.sort_blades, got.variant_count) == (False, False, 6)
+    with pytest.raises(SystemExit):
+        ap.parse_args(['--variants-auto'])
     assert visual.from_args(ap.parse_args(visual.cli_arguments(visual.VisualSettings()))) == visual.VisualSettings()
 
 

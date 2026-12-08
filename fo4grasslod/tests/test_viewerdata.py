@@ -16,9 +16,9 @@ from fo4grasslod.pipeline import bake_runtime_textures
 from fo4grasslod.shading import apply_lod_specular, specular_ridge_mask
 from fo4grasslod.terrain import TerrainBrightness
 from fo4grasslod.variants import variant_indices
-from fo4grasslod.visual import VisualSettings
 
 from test_pipeline_bake import MATERIAL, MODEL, _stage, _write_gid, small_view_raster  # noqa: F401  (autouse fixture)
+import plain_look
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -93,7 +93,7 @@ def test_inventory_finds_each_models_densest_cell(tmp_path):
 
 def test_bake_writes_the_preview_inputs_only_when_asked(tmp_path):
     staged = _stage(tmp_path / 'stage')
-    look = VisualSettings(billboard_variants=2.0, lod_specular=60.0)
+    look = plain_look.plain(billboard_variants=2.0, lod_specular=60.0)
     plain = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'a', workers=1, quality='high', visual=look)
     assert not (tmp_path / '_staging').exists() and not list((tmp_path / 'a').rglob('*.png'))
     root = tmp_path / 'pv'
@@ -123,7 +123,7 @@ def test_lod_specular_can_be_remade_from_the_preview_image(tmp_path):
     raw = rng.integers(0, 256, (16, 32, 3), dtype=np.uint8)
     mask = viewerdata.ridge_mask(detail)
     assert np.abs(mask / 255.0 - specular_ridge_mask(detail)).max() <= 0.5 / 255 + 1e-6
-    consts = viewerdata.look(VisualSettings())['specular']
+    consts = viewerdata.look(plain_look.plain())['specular']
     for percent in (0.0, 35.0, 100.0):
         want = apply_lod_specular(raw, detail, percent)
         s = percent / 100.0
@@ -178,7 +178,7 @@ def test_real_model_file(tmp_path):
 
 
 def test_look_carries_the_settings_and_the_constants():
-    look = viewerdata.look(VisualSettings(normal_bake='lean', lean_angle=30, up_blend=20, normal_map='dome'))
+    look = viewerdata.look(plain_look.plain(normal_bake='lean', lean_angle=30, up_blend=20, normal_map='dome'))
     assert (look['normal_bake'], look['lean_angle'], look['up_blend'], look['normal_map']) == (
         'lean',
         30.0,
@@ -247,12 +247,12 @@ def test_patches_are_written_from_the_staged_inventory(tmp_path):
     densest = {}
     staging.inventory_gid_models(gids, None, densest)
     staged = pipeline.replace(staged, densest_cells=densest)
-    assert pipeline._write_viewer_patches(tmp_path / 'pv', gids, staged, VisualSettings()) == 1
+    assert pipeline._write_viewer_patches(tmp_path / 'pv', gids, staged, plain_look.plain()) == 1
     data = viewerdata.read_model_data  # (needs the model file too)
     patch = json.loads(viewerdata.patch_path(tmp_path / 'pv', MODEL).read_text())
     assert patch['cell'] == 'Commonwealthx0001y0000' and patch['in_cell'] == 700 and len(patch['placements']) > 0
     assert max(r[6] for r in patch['placements']) <= 3  # four variations by default
     del data
     # A cell that is gone (culled away) or a model without one: no patch, no error.
-    assert pipeline._write_viewer_patches(tmp_path / 'pv2', tmp_path / 'stage', staged, VisualSettings()) == 0
+    assert pipeline._write_viewer_patches(tmp_path / 'pv2', tmp_path / 'stage', staged, plain_look.plain()) == 0
     assert runtime_texture_path(MODEL)  # (the model exists; only its patch is missing)

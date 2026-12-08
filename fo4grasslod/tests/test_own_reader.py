@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 import os
 import struct
+import threading
+import time
 import zlib
 from pathlib import Path
 
@@ -125,6 +127,43 @@ def test_textures_come_out_of_texture_archives_as_xedit_builds_them(tmp_path):
         '<I', 10705
     )
     assert got[164:] == b'\x22' * 8
+
+
+def test_the_server_copies_several_files_at_once(tmp_path, monkeypatch):
+    """Staging's copies (every grass texture each build) are read and inflated on several threads,
+    each with its own open archives: the same files, and the lists in name order."""
+    rest = (bytes(range(256)) * 6)[:1392]  # (BC7 64 x 64: mips 1 to 6)
+    textures = [
+        (f'textures\\t{i:02d}_d.dds', D.BC7_UNORM, 64, 64, 7, 0, [bytes([i]) * 4096, rest], i % 3 != 0)
+        for i in range(24)
+    ]
+    tex = dx10(tmp_path / 'M - Textures.ba2', textures)
+    main = ba2(tmp_path / 'M - Main.ba2', [(f'materials\\m{i}.bgsm', b'BGSM %d' % i) for i in range(6)])
+    data = tmp_path / 'Data'
+    (data / 'meshes').mkdir(parents=True)
+    (data / 'meshes' / 'loose.nif').write_bytes(b'loose')
+    server = R.ResourceServer([tex, main, str(data) + os.sep])
+    names = [t[0] for t in textures] + [f'materials\\m{i}.bgsm' for i in range(6)]
+    names += ['meshes\\loose.nif', 'textures\\gone.dds']
+    real, threads = A.Reader.read, set()
+
+    def read(self, i):
+        threads.add(threading.get_ident())
+        time.sleep(0.01)
+        return real(self, i)
+
+    monkeypatch.setattr(A.Reader, 'read', read)
+    monkeypatch.setattr(R.os, 'cpu_count', lambda: 4)
+    stage = tmp_path / 'stage'
+    copied, missing, through = server.copy(list(reversed(names)), str(stage))
+    want = sorted(norm_asset(x) for x in names)
+    assert copied == [x for x in want if x != 'textures\\gone.dds'] and missing == ['textures\\gone.dds']
+    assert through == [] and len(threads) == 4
+    one = A.Reader(server.resolve(want))
+    for i, x in enumerate(want):
+        p = staged_path(str(stage), x)
+        assert (p.read_bytes() if p.exists() else None) == real(one, i)
+    one.close()
 
 
 def test_texture_records_of_any_chunk_count(tmp_path):

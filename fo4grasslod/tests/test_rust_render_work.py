@@ -8,9 +8,9 @@ import numpy as np
 import pytest
 
 from fo4grasslod import ao, canvas_opt, cardfit, dds, rust, pipeline
-from fo4grasslod.visual import VisualSettings
 
 from test_pipeline_bake import MODEL, _stage, small_view_raster  # noqa: F401  (autouse fixture)
+from plain_look import plain
 
 
 @pytest.fixture()
@@ -206,7 +206,7 @@ def test_material_maps_occlusion_and_bounds_rust_are_the_python(fresh_rust):
 def test_a_bake_in_check_mode_tallies_every_part_and_agrees(tmp_path, fresh_rust):
     need_library()
     staged = _stage(tmp_path / 'stage')
-    look = VisualSettings(billboard_variants=2.0, card_trim='strong', ambient_occlusion=50.0)
+    look = plain(billboard_variants=2.0, card_trim='strong', ambient_occlusion=50.0)
     rust.parity_reset()
     out = {}
     for workers in (1, 2):
@@ -226,7 +226,7 @@ def test_a_bake_in_check_mode_tallies_every_part_and_agrees(tmp_path, fresh_rust
 def test_the_bake_in_on_mode_is_the_bake_in_off_mode(tmp_path, fresh_rust):
     need_library()
     staged = _stage(tmp_path / 'stage')
-    look = VisualSettings(billboard_variants=2.0, card_trim='medium', ambient_occlusion=40.0)
+    look = plain(billboard_variants=2.0, card_trim='medium', ambient_occlusion=40.0)
     got = {}
     for mode in ('on', 'off'):
         rust.configure(mode)

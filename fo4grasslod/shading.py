@@ -5,6 +5,9 @@ import math
 
 import numpy as np
 
+from .defaults import DETAIL_STRENGTH as DEFAULT_DETAIL_STRENGTH
+from .defaults import LOD_GRASS_BRIGHTNESS as DEFAULT_LOD_GRASS_BRIGHTNESS
+
 # V: O's stable azimuth-balanced field, then silhouette ellipsoid + vertical profile.
 V_BASE_UP = 0.68
 V_BASE_HORIZONTAL = math.sqrt(1.0 - V_BASE_UP * V_BASE_UP)
@@ -17,37 +20,15 @@ A8_CURVATURE_GAIN = 0.33
 A8_SHOULDER_GAIN = 0.17
 A8_SHOULDER_SIGMA = 0.8
 A8_CLIP_STD = 2.75
-DEFAULT_DETAIL_STRENGTH = 1.0
-DEFAULT_LOD_GRASS_BRIGHTNESS = 110.0
-# Brightness range (%). The lower end was 50 before 0.2.9.24; it reaches 10 so that Brightness
-# reference Source can come down to the legacy look (about 20-35% of the source).
+# Brightness range (%)
 BRIGHTNESS_MIN = 10.0
 BRIGHTNESS_MAX = 160.0
 # Brightness reference: what Brightness is a percentage of.
-#   calibrated  each grass type's own match to its full grass (calibration.py, 0.2.9.84): the
-#               texture is made at 100 % of the source colour, then rescale_brightness scales
-#               it by Brightness x the grass type's gain
+#   calibrated  each grass type's own match to its full grass (calibration.py): the texture is
+#               made at 100 % of the source colour, then rescale_brightness scales it by
+#               Brightness x the grass type's gain
 #   source      the texture's own colour before A8 (the source as rendered into the view)
-#   legacy      the R-derived colour (_r_reference_multiplier), "calibrated" before 0.2.9.84;
-#               the pipeline's own default (VisualSettings()), so its plain look stays the same
-BRIGHTNESS_REFERENCES = ('calibrated', 'source', 'legacy')
-
-# Test R's validated mip-0 calibration showed that the correction depends strongly on
-# both source colour level and how steep the authored billboard normals are.  This small
-# empirical model is the production/general-purpose continuation of R: coefficients are
-# a least-squares fit over the nine independently renderer-calibrated Test-R grasses.
-# The result is an sRGB multiplier and is deliberately clamped outside that calibration
-# range so unusual mod textures cannot produce extreme values.
-_R_COEFF = np.asarray(
-    [
-        [0.48483312, 0.33672107, -0.18456050],
-        [0.42282594, 0.35592802, -0.15082325],
-        [0.42436726, 0.35980454, -0.25020971],
-    ],
-    dtype=np.float32,
-)
-_R_K_MIN = 0.35
-_R_K_MAX = 0.72
+BRIGHTNESS_REFERENCES = ('calibrated', 'source')
 
 
 @dataclass(slots=True, frozen=True)
@@ -195,37 +176,22 @@ def _visible_mean_rgb(rgb: np.ndarray, visible: np.ndarray) -> np.ndarray:
     return np.asarray(rgb.mean(axis=(0, 1), dtype=np.float64), dtype=np.float32)
 
 
-def _r_reference_multiplier(rgb_srgb: np.ndarray, normal_map: np.ndarray, visible: np.ndarray) -> np.ndarray:
-    mean_rgb = _visible_mean_rgb(rgb_srgb, visible)
-    luminance = float(np.dot(mean_rgb, np.asarray((0.2126, 0.7152, 0.0722), dtype=np.float32)))
-
-    n = np.asarray(normal_map, dtype=np.float32)[..., :3] / 127.5 - 1.0
-    length = np.linalg.norm(n, axis=2, keepdims=True)
-    n = np.divide(n, length, out=np.zeros_like(n), where=length > 1e-8)
-    slope = np.sqrt(np.clip(n[..., 0] * n[..., 0] + n[..., 1] * n[..., 1], 0.0, 1.0))
-    mean_slope = float(slope[visible].mean(dtype=np.float64)) if visible.any() else float(slope.mean(dtype=np.float64))
-
-    features = np.asarray((1.0, luminance, mean_slope), dtype=np.float32)
-    k = _R_COEFF @ features
-    return np.clip(k, _R_K_MIN, _R_K_MAX).astype(np.float32)
-
-
 def apply_a8_diffuse(
     rgba: np.ndarray,
     authored_normal: np.ndarray,
     *,
     detail_strength: float = DEFAULT_DETAIL_STRENGTH,
     brightness_percent: float = DEFAULT_LOD_GRASS_BRIGHTNESS,
-    reference: str = 'legacy',
+    reference: str = 'calibrated',
     occlusion: np.ndarray | None = None,
 ) -> np.ndarray:
     """Apply the selected A8 normal-derived diffuse treatment; alpha is immutable.
 
     Local detail is derived solely from the authored/baked normal RGB. Alpha participates
     only as a binary visible-texel set for the global mean-colour target: Brightness percent
-    of the R-like colour of 0.2.9.12 (``reference`` 'legacy') or of the texture's own
-    mean colour before A8 ('source'), in linear light. 'calibrated' is 'source' here: the
-    grass type's own factor is applied to the finished texture (rescale_brightness).
+    of the texture's own mean colour before A8, in linear light. With ``reference``
+    'calibrated' the grass type's own factor is applied to the finished texture afterwards
+    (rescale_brightness).
 
     ``occlusion`` (ao.factor, H x W, optional): what ambient occlusion multiplies each
     texel's light by. It is applied before the mean is set, so it moves light around within
@@ -244,7 +210,6 @@ def apply_a8_diffuse(
     if reference not in BRIGHTNESS_REFERENCES:
         raise ValueError(f'unknown brightness reference: {reference!r}')
 
-    rgb_srgb = src[..., :3].astype(np.float32) / 255.0
     rgb_linear = _byte_to_linear(src[..., :3])
     visible = src[..., 3] > 0
 
@@ -262,14 +227,8 @@ def apply_a8_diffuse(
     if occlusion is not None:
         out_linear = out_linear * np.asarray(occlusion, np.float32)[..., None]
 
-    # R-like colour/brightness target, with the user brightness as a simple percentage
-    # around R (100 = R; selected A8 test = 110).
-    if reference in ('source', 'calibrated'):
-        reference_linear = rgb_linear
-    else:
-        k = _r_reference_multiplier(rgb_srgb, normal, visible)
-        reference_linear = _srgb_to_linear(np.clip(rgb_srgb * k[None, None, :], 0.0, 1.0))
-    target_mean = _visible_mean_rgb(reference_linear, visible) * np.float32(brightness / 100.0)
+    # the mean colour target: Brightness percent of the texture's own
+    target_mean = _visible_mean_rgb(rgb_linear, visible) * np.float32(brightness / 100.0)
     target_mean = np.clip(target_mean, 0.0, 1.0)
 
     # Preserve A8's spatial detail while making the final mean colour deterministic.
@@ -306,7 +265,7 @@ def rescale_brightness(rgba: np.ndarray, factor) -> np.ndarray:
     """A finished texture (RGBA bytes) with its visible texels' mean colour, in linear light,
     times ``factor`` (one for all channels, or per channel); alpha unchanged. The same rounds as
     apply_a8_diffuse: texels that reach 1 are made up for by the others (Brightness reference
-    Calibrated, 0.2.9.84)."""
+    Calibrated)."""
     src = np.asarray(rgba, np.uint8)
     visible = src[..., 3] > 0
     out = src.copy()

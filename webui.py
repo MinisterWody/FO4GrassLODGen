@@ -211,20 +211,13 @@ def _quality(data: dict, *, strict: bool) -> str:
 
 def _cull_grass(data: dict, *, strict: bool = False) -> str:
     """Grass cache culling's level from a settings/request dict: off, light, medium or strong
-    (the default when it has none). Settings saved before 0.2.9.82 have three switches instead:
-    culling, Sealed spaces and Hidden grass, which give the matching level."""
+    (the default when it has none)."""
     raw = data.get("cull_grass")
     if raw in (None, ""):
         return shipped.CULL_GRASS
     value = str(raw).strip().lower()
     if value in CULL_LEVELS:
         return value
-    if isinstance(raw, bool) or value in {"1", "0", "true", "false", "yes", "no", "on"}:
-        if not _as_bool(raw):
-            return "off"
-        if not _as_bool(data.get("cull_sealed"), False):
-            return "light"
-        return "strong" if _as_bool(data.get("cull_hidden"), False) else "medium"
     if strict:
         raise ValueError("Grass cache culling must be Off, Light, Medium or Strong.")
     return shipped.CULL_GRASS
@@ -251,31 +244,7 @@ def _load_settings() -> dict:
     data["worker_ram_reserve"] = _worker_ram_reserve(data, strict=False)
     data["detail_strength"] = _detail_strength(data, strict=False)
     data["lod_grass_brightness"] = _lod_grass_brightness(data, strict=False)
-    # Grass cache culling is on by default; settings saved before it (they have no
-    # LOD density) still carry the old default, off, and get today's.
-    if "lod_density" not in data:
-        data["cull_grass"] = shipped.CULL_GRASS
     data["cull_grass"] = _cull_grass(data)
-    data.pop("cull_sealed", None)
-    data.pop("cull_hidden", None)
-    # the Rust code setting was saved as 'native' before
-    if "rust" not in data and "native" in data:
-        data["rust"] = data["native"]
-    data.pop("native", None)
-    # Settings saved before a default changed hold the old default, which moves to the
-    # new one once; a setting chosen after the change is kept.
-    saved_with = _version_key(data.get("pipeline_defaults"))
-    if saved_with < (0, 2, 9, 51):
-        # the own pipeline became the default: 'check' was the old default
-        if str(data.get("resource_reader") or "check").strip().lower() == "check":
-            data["resource_reader"] = "own"
-        if str(data.get("rust") or "check").strip().lower() == "check":
-            data["rust"] = "on"
-    if saved_with < (0, 2, 9, 64):
-        # the GPU renderer became the default: 'cpu' was the old default
-        if str(data.get("renderer") or "cpu").strip().lower() == "cpu":
-            data["renderer"] = "gpu"
-    data["pipeline_defaults"] = PIPELINE_DEFAULTS
     data["renderer"] = _renderer(data)
     data["resource_reader"] = _resource_reader(data)
     data["rust"] = _rust(data)
@@ -285,10 +254,6 @@ def _load_settings() -> dict:
         data["worldspaces"] = [WORLDSPACE]
     data["world_options"] = _world_options(data)
     data.update(visual_options.from_mapping(data, strict=False).to_dict())
-    # keys of old settings files that nothing reads (texture_quality: 0.2.8.10 and before,
-    # orthogonal_views: 0.2.9.3 and before)
-    data.pop("texture_quality", None)
-    data.pop("orthogonal_views", None)
     return data
 
 
@@ -391,20 +356,6 @@ def _renderer(data: dict) -> str:
     return value if value in ("cpu", "gpu") else "gpu"
 
 
-# The version whose defaults the saved settings hold. 0.2.9.51: the own pipeline (the own
-# reader and the Rust code agreed with xEdit and Python in every part checked). 0.2.9.64: the
-# GPU renderer. Settings saved before a change carry the old default.
-PIPELINE_DEFAULTS = "0.2.9.64"
-
-
-def _version_key(value) -> tuple:
-    """'0.2.9.51' as (0, 2, 9, 51); anything else (not saved, or unreadable) as ()."""
-    try:
-        return tuple(int(part) for part in str(value).strip().split("."))
-    except ValueError:
-        return ()
-
-
 def _resource_reader(data: dict) -> str:
     """Where the game files come from: 'own', 'check' or 'xedit'."""
     value = str(data.get("resource_reader") or "own").strip().lower()
@@ -430,7 +381,6 @@ def _save_settings(data: dict) -> None:
     allowed["world_options"] = _world_options(data)
     allowed["resource_reader"] = _resource_reader(data)
     allowed["rust"] = _rust(data)
-    allowed["pipeline_defaults"] = PIPELINE_DEFAULTS
     allowed["quality"] = _quality(data, strict=False)
     allowed["adaptive_geometry"] = _as_bool(data.get("adaptive_geometry"), True)
     allowed["generate_gid"] = _as_bool(data.get("generate_gid"), False)
@@ -513,7 +463,7 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Wr
             common
             + r'''
 $d = New-Object System.Windows.Forms.OpenFileDialog
-$d.Filter = '64-bit xEdit executables (FO4Edit64.exe;xEdit64.exe)|FO4Edit64.exe;xEdit64.exe|Executable files (*.exe)|*.exe|All files (*.*)|*.*'
+$d.Filter = 'xEdit executables (FO4Edit, xFOEdit, xEdit; 64-bit or 32-bit)|FO4Edit64.exe;xFOEdit64.exe;xEdit64.exe;FO4Edit.exe;xFOEdit.exe;xEdit.exe|Executable files (*.exe)|*.exe|All files (*.*)|*.*'
 $d.CheckFileExists = $true
 if ($initial -and (Test-Path -LiteralPath $initial -PathType Container)) { $d.InitialDirectory = $initial }
 if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Write($d.FileName) }

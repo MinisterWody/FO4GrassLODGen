@@ -11,22 +11,25 @@ import numpy as np
 import pytest
 
 from fo4grasslod import pipeline, shading, viewerdata
-from fo4grasslod.ba2 import read_ba2
-from fo4grasslod.lodgen import OPTIONS_NAME, PASSTHRU_MASK
+from reference_ba2 import read_ba2
+from fo4grasslod.lodgen import OPTIONS_NAME
 from fo4grasslod.dds import decode_dds_level
 from fo4grasslod.geometry import CardSpec
 from fo4grasslod.materials import MaterialRecord
 from fo4grasslod.nif_header import split_blocks
 from fo4grasslod.nif_proxy import lighting_shader_values
-from fo4grasslod.naming import SHARED_SPECULAR_TEXTURE
+from fo4grasslod.naming import ATLAS_TEXTURE
 from fo4grasslod.pipeline import bake_runtime_textures, block_light, build_commonwealth, lod_block
 from fo4grasslod.staging import StagedAssets
 from fo4grasslod.tools.inspect_nif import light_rows
-from fo4grasslod.visual import VisualSettings, from_mapping
+from fo4grasslod.visual import from_mapping
 
 from test_build_fixes import _write_gid_groups
 from test_lod_specular import ridged_normal
 from test_pipeline_bake import MATERIAL, MODEL, _stage, small_view_raster  # noqa: F401  (autouse fixture)
+from plain_look import plain
+
+SHARED_SPECULAR_TEXTURE = ATLAS_TEXTURE[:-4] + '_s.dds'
 
 OTHER = r'landscape\grass\syntheticother01.nif'
 
@@ -37,7 +40,7 @@ def _grass_material(staged: StagedAssets, **values) -> StagedAssets:
 
 
 def test_settings_default_to_the_old_material():
-    v = VisualSettings()
+    v = plain()
     assert (v.backlight_reference, v.light_wrap, v.game_gloss, v.material_light) == ('fixed', 0.0, False, False)
     on = from_mapping({'backlight_reference': 'material', 'light_wrap': '60', 'game_gloss': 'true'}, strict=True)
     assert (on.backlight_reference, on.light_wrap, on.wrap, on.game_gloss, on.material_light) == (
@@ -47,7 +50,7 @@ def test_settings_default_to_the_old_material():
         True,
         True,
     )
-    assert VisualSettings(light_wrap=1).material_light and VisualSettings(backlight_reference='material').material_light
+    assert plain(light_wrap=1).material_light and plain(backlight_reference='material').material_light
     with pytest.raises(ValueError, match='Backlight source'):
         from_mapping({'backlight_reference': 'grass'}, strict=True)
     with pytest.raises(ValueError, match='Light wrap'):
@@ -66,7 +69,7 @@ def test_block_light_is_the_weighted_mean_of_the_materials():
         'b': CardSpec(100, 50, 0, material_backlight=0.0, material_rolloff=1.2),
     }
     cells = [((0, 0), {'a': 10, 'b': 20}), ((3, 3), {'b': 10}), ((4, 0), {'a': 5}), ((-1, -1), {'b': 7, 'unknown': 3})]
-    both = block_light(cells, cards, VisualSettings(backlight_reference='material', light_wrap=100))
+    both = block_light(cells, cards, plain(backlight_reference='material', light_wrap=100))
     # Block (0, 0): a 10 x 10,000 against b 30 x 5,000 square units of card.
     assert both[(0, 0)] == (0.4, 2.32)
     # A block of one type has that type's values; backlight stays just inside 0..1.
@@ -75,10 +78,10 @@ def test_block_light_is_the_weighted_mean_of_the_materials():
     # Both ends store as 0 and 1 in the 8 bits the game keeps.
     assert round(pipeline.BLOCK_BACKLIGHT_MAX * 255) == 255 and round(pipeline.BLOCK_BACKLIGHT_MIN * 255) == 0
     # Light wrap alone: a share of the rolloff, backlight still the fixed one.
-    half = block_light(cells, cards, VisualSettings(light_wrap=50))
+    half = block_light(cells, cards, plain(light_wrap=50))
     assert half[(0, 0)] == (pipeline.BLOCK_BACKLIGHT_MAX, 1.16) and half[(4, 0)][1] == 2.0
     # Backlight is a percentage of the material's.
-    dim = block_light(cells, cards, VisualSettings(backlight_reference='material', backlight=50))
+    dim = block_light(cells, cards, plain(backlight_reference='material', backlight=50))
     assert dim[(0, 0)] == (0.2, 0.0) and dim[(4, 0)] == (0.5, 0.0)
 
 
@@ -94,7 +97,7 @@ def _shaders(ba2) -> dict[str, list[tuple[float, float]]]:
 
 def test_proxies_carry_one_pair_per_lod_block(tmp_path):
     staged = _grass_material(_stage(tmp_path / 'stage'), backlight_power=0.36, subsurface=True, subsurface_rolloff=4.0)
-    cards, _ = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1)
+    cards, _ = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, quality='medium')
     card = cards[MODEL]
     assert (card.material_backlight, card.material_rolloff) == (0.36, 4.0)
     # A second grass type with another material, same card.
@@ -106,16 +109,16 @@ def test_proxies_carry_one_pair_per_lod_block(tmp_path):
     _write_gid_groups(gids / 'Commonwealthx0004y0000.gid', [(MODEL, 15)])
     _write_gid_groups(gids / 'Commonwealthx0009y0005.gid', [(OTHER, 5)])
 
-    plain = build_commonwealth(gids, cards, tmp_path / 'plain', workers=1)
+    unlit = build_commonwealth(gids, cards, tmp_path / 'plain', workers=1)
     old = _shaders(tmp_path / 'plain' / 'FO4GrassLOD_Build.ba2')
     assert len(old) == 4 and all(pair == (1.0, 0.0) for pairs in old.values() for pair in pairs)
     # Backlight alone is still the plain setting.
-    build_commonwealth(gids, cards, tmp_path / 'dim', workers=1, visual=VisualSettings(backlight=40))
+    build_commonwealth(gids, cards, tmp_path / 'dim', workers=1, visual=plain(backlight=40))
     assert {p for pairs in _shaders(tmp_path / 'dim' / 'FO4GrassLOD_Build.ba2').values() for p in pairs} == {(0.4, 0.0)}
 
-    look = VisualSettings(backlight_reference='material', light_wrap=100)
+    look = plain(backlight_reference='material', light_wrap=100)
     summary = build_commonwealth(gids, cards, tmp_path / 'lit', workers=1, visual=look)
-    assert (summary.instances, summary.proxy_shapes) == (plain.instances, plain.proxy_shapes)
+    assert (summary.instances, summary.proxy_shapes) == (unlit.instances, unlit.proxy_shapes)
     lit = _shaders(tmp_path / 'lit' / 'FO4GrassLOD_Build.ba2')
     by_cell = {
         tuple(int(n) for n in re.findall(r'-?\d+', name.rsplit('\\', 1)[-1])[-2:]): set(p) for name, p in lit.items()
@@ -129,7 +132,7 @@ def test_proxies_carry_one_pair_per_lod_block(tmp_path):
     # and the options file says so.
     opts = (tmp_path / 'lit' / OPTIONS_NAME).read_text(encoding='utf-8').splitlines()
     assert opts[1] == 'PassThruMeshMask=fo4grasslod\\commonwealth\\cells\\'
-    assert all(PASSTHRU_MASK in row.lower() for row in opts[2:])
+    assert all('fo4grasslod\\commonwealth\\cells\\' in row.lower() for row in opts[2:])
     assert 'PassThruMeshMask' not in (tmp_path / 'plain' / OPTIONS_NAME).read_text(encoding='utf-8')
     for data in read_ba2(tmp_path / 'lit' / 'FO4GrassLOD_Build.ba2').values():
         _h, blocks, _end = split_blocks(data)
@@ -141,8 +144,8 @@ def test_proxies_carry_one_pair_per_lod_block(tmp_path):
                 1.0,
             )
     # Nothing else of the proxies changes: same bytes once those values are put back. (With Light
-    # wrap every texture set names the one shared smooth/spec map, 0.2.9.30, as with Specular strength 0.)
-    build_commonwealth(gids, cards, tmp_path / 'matte', workers=1, visual=VisualSettings(lod_specular=0))
+    # wrap every texture set names the one shared smooth/spec map, as with Specular strength 0.)
+    build_commonwealth(gids, cards, tmp_path / 'matte', workers=1, visual=plain(lod_specular=0))
     before, after = (
         read_ba2(tmp_path / 'matte' / 'FO4GrassLOD_Build.ba2'),
         read_ba2(tmp_path / 'lit' / 'FO4GrassLOD_Build.ba2'),
@@ -164,7 +167,7 @@ def test_proxies_carry_one_pair_per_lod_block(tmp_path):
                 b[off + 80 : off + 92] = struct.pack('<3f', 0.0, 0.0, 0.0)  # specular colour
         assert a == b, name
     # Material backlight without Light wrap: xLODGen keeps the backlight anyway, so no pass-through.
-    build_commonwealth(gids, cards, tmp_path / 'back', workers=1, visual=VisualSettings(backlight_reference='material'))
+    build_commonwealth(gids, cards, tmp_path / 'back', workers=1, visual=plain(backlight_reference='material'))
     assert 'PassThruMeshMask' not in (tmp_path / 'back' / OPTIONS_NAME).read_text(encoding='utf-8')
     # The inspection tool reads the same values back (as it does from a BTO).
     name, data = next(iter(after.items()))
@@ -197,7 +200,7 @@ def test_game_gloss_fold_of_a_material():
     light = viewerdata.material_light(wet)
     assert (light['spec_fold'], light['gloss_fold']) == (0.7, 0.48)
     # The same as gamelight's factors for the real grass, over the factors folded in once.
-    from fo4grasslod import gamelight
+    import reference_gamelight as gamelight
 
     gloss, spec = gamelight.gloss_spec_factors(0.48, 0.7, 2.0, 0.25)
     assert gloss == pytest.approx(0.48 * 0.48) and spec == pytest.approx(0.7 * 0.7)
@@ -232,12 +235,14 @@ def test_a_build_with_game_gloss_writes_the_folded_map(tmp_path):
         wetness_spec_scale=0.25,
         wetness_spec_power_scale=2.0,
     )
-    looks = {'off': VisualSettings(lod_specular=100, specular_spread=100, specular_gloss=0.7), 'on': None}
+    looks = {'off': plain(lod_specular=100, specular_spread=100, specular_gloss=0.7), 'on': None}
     looks['on'] = replace(looks['off'], game_gloss=True)
     maps = {}
     for name, look in looks.items():
         events = []
-        bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / name, workers=1, visual=look, events=events.append)
+        bake_runtime_textures(
+            staged, tmp_path / 'stage', tmp_path / name, workers=1, quality='medium', visual=look, events=events.append
+        )
         model = next(e for e in events if e.get('type') == 'model')
         assert model['look']['game_gloss'] is (name == 'on')
         assert model['look']['material'] == {'backlight': 0.0, 'rolloff': 0.0, 'spec_fold': 0.5, 'gloss_fold': 0.5}

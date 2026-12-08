@@ -1,18 +1,19 @@
-"""Auto billboard variants: the Build atlas's free space filled with more variants."""
+"""Billboard variants: Minimum billboard variants for every grass type, and as many more as the
+textures have room for: with Build atlas the atlas the minimum needs, without it the width each
+texture takes anyway."""
 
 from __future__ import annotations
 
 import hashlib
 import itertools
 import struct
-from dataclasses import replace
 
 import numpy as np
 import pytest
 
-from fo4grasslod import atlas, pipeline, variants
+from fo4grasslod import pipeline, variants, visual
 from fo4grasslod.naming import ATLAS_TEXTURE
-from fo4grasslod.pipeline import bake_runtime_textures
+from fo4grasslod.pipeline import bake_runtime_textures, row_fill
 from fo4grasslod.visual import VisualSettings
 
 from test_pipeline_bake import MODEL, _stage, small_view_raster  # noqa: F401  (autouse fixture)
@@ -47,8 +48,9 @@ def _fits_area(sizes, room):
 def test_everyone_gets_more_while_everyone_fits():
     sizes = {'a': 1, 'b': 1, 'c': 1}
     assert variants.distribute_variants(['a', 'b', 'c'], _fits_area(sizes, 18)) == {'a': 6, 'b': 6, 'c': 6}
-    assert variants.distribute_variants(['a', 'b', 'c'], _fits_area(sizes, 100)) == {'a': 8, 'b': 8, 'c': 8}
     assert variants.distribute_variants(['a', 'b', 'c'], _fits_area(sizes, 12)) == {'a': 4, 'b': 4, 'c': 4}
+    # no most: as many as the room holds
+    assert variants.distribute_variants(['a', 'b', 'c'], _fits_area(sizes, 100)) == {'a': 34, 'b': 33, 'c': 33}
 
 
 def test_what_is_left_goes_down_the_placement_list():
@@ -69,7 +71,30 @@ def test_a_type_further_down_gets_one_where_only_it_fits():
     assert sorted(got.values()) == [4, 5, 5]
 
 
-# ------------------------------------------------------------------ rows and angles
+def test_the_distribution_goes_on_from_given_counts():
+    sizes = {'a': 1, 'b': 1}
+    got = variants.distribute_variants(['a', 'b'], _fits_area(sizes, 10), start={'a': 2, 'b': 7})
+    assert got == {'a': 3, 'b': 7}
+    assert variants.distribute_variants(['a', 'b'], _fits_area(sizes, 9), start={'a': 2, 'b': 7}) == {'a': 2, 'b': 7}
+
+
+# ------------------------------------------------------------------ angles, rows and their order
+
+
+def test_every_count_holds_the_smaller_counts_angles():
+    first = [variants.variant_fraction(k) for k in range(8)]
+    assert first == [0.0, 0.5, 0.25, 0.75, 0.125, 0.625, 0.375, 0.875]
+    for views in (1, 2, 4):
+        span = 180.0 / views
+        for n in range(1, 24):
+            a, b = variants.variant_angles(n, views), variants.variant_angles(n + 1, views)
+            assert set(a) < set(b) and len(set(b)) == n + 1 and all(0.0 <= x < span for x in b)
+        for n in (1, 2, 4, 8, 16, 32):
+            assert np.allclose(np.diff(variants.variant_angles(n, views)), span / n)
+
+
+def test_row_fill_is_the_next_power_of_two():
+    assert [row_fill(n) for n in range(1, 10)] == [1, 2, 4, 4, 8, 8, 8, 8, 16]
 
 
 def test_row_order_is_the_best_of_every_order():
@@ -87,6 +112,24 @@ def test_row_order_is_the_best_of_every_order():
         assert variants._best_order(b) == (int(best[0]), best[1])
 
 
+def test_a_long_row_gets_an_order_no_move_or_swap_improves():
+    rng = np.random.default_rng(11)
+    n = variants.EXHAUSTIVE_TILES + 4
+    b = rng.integers(0, 6, (n, n, 2 * n - 1))
+    score, order = variants._best_order(b)
+    assert sorted(order) == list(range(n)) and score == variants._order_score(b, order)
+    assert score <= variants._order_score(b, range(n))
+    for a in range(n):
+        for c in range(n):
+            if a != c:
+                moved = list(order[:a] + order[a + 1 :])
+                moved.insert(c, order[a])
+                swapped = list(order)
+                swapped[a], swapped[c] = swapped[c], swapped[a]
+                assert variants._order_score(b, moved) >= score and variants._order_score(b, swapped) >= score
+    assert variants._best_order(b) == (score, order)  # (the same on every run)
+
+
 def test_unpadded_rows_are_as_wide_as_their_tiles():
     alpha = np.zeros((32, 64), np.uint8)
     alpha[8:24, 16:48] = 255
@@ -95,46 +138,56 @@ def test_unpadded_rows_are_as_wide_as_their_tiles():
     exact, _o, _s = variants.plan_row([alpha] * 5, [uv] * 5, pad=False)
     assert (padded.width, exact.width) == (512, 320)
     assert exact.transforms[0][0] == pytest.approx(64 / 320)
+    # any count: nine tiles, padded to sixteen
+    nine, order, _s = variants.plan_row([alpha] * 9, [uv] * 9)
+    assert nine.width == 1024 and sorted(order) == list(range(9))
+
+
+# ------------------------------------------------------------------ the setting
+
+
+def test_the_setting_is_the_minimum():
+    v = VisualSettings()
+    assert v.variant_count == 4 and not hasattr(v, 'variants_auto') and v.build_atlas
+    o = visual.BY_NAME['billboard_variants']
+    assert (o.low, o.high, o.label) == (1.0, 8.0, 'Minimum billboard variants')
+    assert VisualSettings(billboard_variants=7.0).variant_count == 7
     with pytest.raises(ValueError):
-        variants.plan_row([alpha] * 9, [uv] * 9)
+        visual.from_mapping({'billboard_variants': 9}, strict=True)
 
 
 # ------------------------------------------------------------------ the bake
 
 
-def test_auto_fills_the_atlas_the_base_count_needs(tmp_path):
+def test_the_atlas_the_minimum_needs_is_filled(tmp_path):
     staged = _models(tmp_path / 'stage')
-    look = VisualSettings(variants_auto=True, build_atlas=True, card_trim='light')
-    base = VisualSettings(billboard_variants=4.0, build_atlas=True, card_trim='light')
-    info, plain = {}, {}
+    info = {}
     cards, bakes = bake_runtime_textures(
-        staged, tmp_path / 'stage', tmp_path / 'auto' / 'rt', workers=1, quality='high', visual=look, atlas_info=info
-    )
-    bake_runtime_textures(
-        staged, tmp_path / 'stage', tmp_path / 'four' / 'rt', workers=1, quality='high', visual=base, atlas_info=plain
+        staged,
+        tmp_path / 'stage',
+        tmp_path / 'rt',
+        workers=1,
+        quality='high',
+        visual=VisualSettings(build_atlas=True, card_trim='light'),
+        atlas_info=info,
     )
     plan = info['variants']
-    assert plan['auto'] and plan['base'] == 4 and plan['atlas'] == [plain['width'], plain['height']]
+    assert plan['minimum'] == 4 and plan['atlas'] == [info['width'], info['height']] and info['built']
     counts = plan['counts']
-    assert set(counts) == set(cards) and all(4 <= n <= 8 for n in counts.values()) and sum(counts.values()) > 12
+    assert set(counts) == set(cards) and all(n >= 4 for n in counts.values()) and sum(counts.values()) > 12
     assert {m: len(b.card.variants) for m, b in bakes.items()} == counts
-    # The atlas the extra variants went into is the size four each make.
-    assert info['built'] and (info['width'], info['height']) == (plain['width'], plain['height'])
-    assert _size(
-        tmp_path / 'auto' / 'rt' / 'textures' / 'terrain' / 'commonwealth' / 'objects' / 'commonwealth.grass.dds'
-    ) == (
-        plain['width'],
-        plain['height'],
+    # the atlas, named as xLODGen names its own, is the planned size
+    assert _size(tmp_path / 'rt' / 'textures' / 'terrain' / 'commonwealth' / 'objects' / 'Commonwealth.Grass.dds') == (
+        info['width'],
+        info['height'],
     )
     # Every card samples the atlas, and every variant has its own card.
     for m, card in cards.items():
         assert card.texture_path == ATLAS_TEXTURE and len(card.variants) == counts[m]
-    # The most placed grass type never has fewer than one placed less with the same size.
-    assert counts[DEEP] >= 4
-    assert 'Auto billboard variants' in pipeline.variant_plan_text(plan)
+    assert 'at least 4 each, filling the' in pipeline.variant_plan_text(plan)
 
 
-def test_auto_reuses_the_base_renders(tmp_path, monkeypatch):
+def test_the_fill_renders_every_variation_once(tmp_path, monkeypatch):
     staged = _models(tmp_path / 'stage')
     seen = []
     real = pipeline._render_tile
@@ -151,27 +204,30 @@ def test_auto_reuses_the_base_renders(tmp_path, monkeypatch):
         tmp_path / 'rt',
         workers=1,
         quality='high',
-        visual=VisualSettings(variants_auto=True, build_atlas=True),
+        visual=VisualSettings(build_atlas=True),
         atlas_info=info,
     )
     # Every view of every variation rendered exactly once: none again after planning.
-    assert len(seen) == len(set(seen)) == sum(2 * n for n in info['variants']['counts'].values())
+    used = sum(2 * n for n in info['variants']['counts'].values())
+    assert len(seen) == len(set(seen)) and len(seen) >= used
 
 
-def test_without_the_atlas_auto_is_four(tmp_path):
+@pytest.mark.parametrize('minimum, filled', [(3.0, 4), (4.0, 4), (5.0, 8)])
+def test_without_the_atlas_each_texture_is_filled_to_its_width(tmp_path, minimum, filled):
     staged = _models(tmp_path / 'stage')
-    cards, _ = bake_runtime_textures(
+    cards, bakes = bake_runtime_textures(
         staged,
         tmp_path / 'stage',
         tmp_path / 'rt',
         workers=1,
         quality='high',
-        visual=VisualSettings(variants_auto=True),
+        visual=VisualSettings(billboard_variants=minimum, build_atlas=False),
     )
-    assert {len(c.variants) for c in cards.values()} == {4}
+    assert {len(c.variants) for c in cards.values()} == {filled}
+    assert all(v.canvas_width & (v.canvas_width - 1) == 0 for b in bakes.values() for v in b.views)
 
 
-def test_manual_count_with_the_atlas_is_unpadded(tmp_path):
+def test_textures_go_into_the_atlas_unpadded(tmp_path):
     staged = _models(tmp_path / 'stage')
     info = {}
     _, bakes = bake_runtime_textures(
@@ -184,32 +240,29 @@ def test_manual_count_with_the_atlas_is_unpadded(tmp_path):
         preview_root=tmp_path / 'pv',
         atlas_info=info,
     )
-    assert info['built'] and info['variants'] == {**info['variants'], 'auto': False, 'base': 5}
-    for b in bakes.values():
+    counts = info['variants']['counts']
+    assert info['built'] and info['variants']['minimum'] == 5 and min(counts.values()) >= 5
+    for m, b in bakes.items():
         for v in b.views:
-            # five renders side by side, not rounded up to eight
-            assert v.canvas_width % 5 == 0 and (v.canvas_width // 5) & (v.canvas_width // 5 - 1) == 0
-    # Without the atlas the same count is padded to a power of two (a texture of its own).
-    _, bakes = bake_runtime_textures(
-        staged,
-        tmp_path / 'stage',
-        tmp_path / 'rt2',
-        workers=1,
-        quality='high',
-        visual=VisualSettings(billboard_variants=5.0),
-    )
-    assert all(v.canvas_width & (v.canvas_width - 1) == 0 for b in bakes.values() for v in b.views)
+            # its renders side by side, not rounded up to a power of two
+            tile = v.canvas_width // counts[m]
+            assert v.canvas_width == tile * counts[m] and tile & (tile - 1) == 0
 
 
-def test_an_atlas_that_comes_out_larger_drops_variants(tmp_path, monkeypatch):
+def _plan_with(monkeypatch, change):
+    real = pipeline.plan_variant_counts
+
+    def plan(rendered, look, priority, keys):
+        counts, pad, info = real(rendered, look, priority, keys)
+        return change(counts, info), pad, info
+
+    monkeypatch.setattr(pipeline, 'plan_variant_counts', plan)
+
+
+def test_variations_that_do_not_fit_are_dropped_again(tmp_path, monkeypatch):
     """When the finished cards need more room than planned, the last variants go again."""
     staged = _models(tmp_path / 'stage')
-    real = pipeline._row_entries
-    # Plan as if the cards never reached past their tiles: the plan is too generous.
-    monkeypatch.setattr(
-        pipeline, '_row_entries', lambda m, r, n: [(k, w, h, (0.0, 0.0, 0.0, 0.0)) for k, w, h, _o in real(m, r, n)]
-    )
-    monkeypatch.setattr(atlas, 'ATLAS_MARGIN', atlas.ATLAS_MARGIN)
+    _plan_with(monkeypatch, lambda counts, info: {m: n + 6 for m, n in counts.items()})
     info = {}
     cards, _ = bake_runtime_textures(
         staged,
@@ -217,13 +270,33 @@ def test_an_atlas_that_comes_out_larger_drops_variants(tmp_path, monkeypatch):
         tmp_path / 'rt',
         workers=1,
         quality='high',
-        visual=VisualSettings(variants_auto=True, build_atlas=True, card_trim='off'),
+        visual=VisualSettings(build_atlas=True, card_trim='off'),
         atlas_info=info,
     )
     plan = info['variants']
-    w, h = plan['atlas']
-    assert info['width'] * info['height'] <= w * h
+    assert plan['dropped'] > 0 and info['built'] and [info['width'], info['height']] == plan['atlas']
     assert plan['counts'] == {m: len(c.variants) for m, c in cards.items()}
+    assert 'dropped again where the finished cards needed more room' in pipeline.variant_plan_text(plan)
+
+
+def test_room_the_finished_cards_leave_gets_more_variations(tmp_path, monkeypatch):
+    staged = _models(tmp_path / 'stage')
+    _plan_with(monkeypatch, lambda counts, info: {m: info['minimum'] for m in counts})
+    info = {}
+    cards, _ = bake_runtime_textures(
+        staged,
+        tmp_path / 'stage',
+        tmp_path / 'rt',
+        workers=1,
+        quality='high',
+        visual=VisualSettings(build_atlas=True),
+        atlas_info=info,
+    )
+    plan = info['variants']
+    assert plan['added'] > 0 and sum(plan['counts'].values()) == 3 * 4 + plan['added'] - plan['dropped']
+    assert plan['counts'] == {m: len(c.variants) for m, c in cards.items()}
+    assert info['built'] and [info['width'], info['height']] == plan['atlas']
+    assert 'more where the finished cards left room' in pipeline.variant_plan_text(plan)
 
 
 def test_variant_counts_reach_the_proxies(tmp_path):
@@ -240,7 +313,7 @@ def test_variant_counts_reach_the_proxies(tmp_path):
         tmp_path / 'rt',
         workers=1,
         quality='high',
-        visual=VisualSettings(variants_auto=True, build_atlas=True),
+        visual=VisualSettings(build_atlas=True),
         atlas_info=info,
     )
     gid = tmp_path / 'Commonwealthx0000y0000.gid'
@@ -251,12 +324,3 @@ def test_variant_counts_reach_the_proxies(tmp_path):
     n = info['variants']['counts'][MODEL]
     picked = variants.variant_indices(0, 0, read_gid(gid).groups[0].instances, n, 4096.0)
     assert set(np.unique(picked)) == set(range(n)) and uvs
-
-
-def test_shipped_defaults_turn_auto_on():
-    from fo4grasslod import visual
-
-    v = visual.shipped()
-    assert v.variants_auto and v.build_atlas and v.auto_variants and v.variant_count == 4
-    assert not replace(v, build_atlas=False).auto_variants
-    assert replace(v, variants_auto=False, billboard_variants=7.0).variant_count == 7

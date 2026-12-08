@@ -1,6 +1,6 @@
 //! The cache inventory of the asset staging: `staging.inventory_gid_models`'s read of every
 //! file (`gid.read_gid_raw`; per group its name and blade count and, when asked, its blades'
-//! brightness histogram as `terrain.brightness_histogram` makes it), on threads (0.2.9.75). In
+//! brightness histogram as `terrain.brightness_histogram` makes it), on threads. In
 //! Python it held the GIL for every file of every worldspace.
 //!
 //! - Per file, per group: the name's bytes up to its first NUL, and the blade count.

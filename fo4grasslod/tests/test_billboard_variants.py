@@ -12,8 +12,8 @@ from fo4grasslod import variants
 from fo4grasslod.geometry import CardSpec, build_proxy
 from fo4grasslod.gid import CELL_SIZE, read_gid
 from fo4grasslod.pipeline import bake_runtime_textures
-from fo4grasslod.visual import VisualSettings
 from test_pipeline_bake import MODEL, _files, _stage, _write_gid, small_view_raster  # noqa: F401
+from plain_look import plain
 
 TRI = ((-0.15, 1.0), (1.15, 1.0), (0.5, -0.1))
 
@@ -105,22 +105,23 @@ def test_rotate_mesh_turns_geometry_and_bounds(tmp_path):
 @pytest.mark.parametrize('quality', ['low', 'medium', 'high', 'ultra'])
 def test_bake_packs_variants_into_one_texture_per_view(tmp_path, quality):
     staged = _stage(tmp_path / 'stage')
-    look = VisualSettings(billboard_variants=3)
+    look = plain(billboard_variants=3)
     cards, bakes = bake_runtime_textures(
         staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, quality=quality, visual=look
     )
     card = cards[MODEL]
-    assert len(card.variants) == 3 and card.variants[0].uv_transforms == card.uv_transforms
+    # (a minimum of three fills the texture's fourth slot too)
+    assert len(card.variants) == 4 and card.variants[0].uv_transforms == card.uv_transforms
     # Turned renders give different cards (the tuft is 100 x 40, so its widths change).
     assert len({round(v.width_x, 3) for v in card.variants}) >= 2
     for view in bakes[MODEL].views:
         rel = view.texture
         d = tmp_path / 'rt' / rel.replace('\\', '/')
         assert _dds_size(d) == (view.canvas_width, view.canvas_height)
-        # Three renders of one canvas in one row: the power of two leaves a fourth slot.
+        # Four renders of one canvas in one row.
         tile_w = view.canvas_width // 4
         assert view.canvas_height <= 64 and tile_w in (16, 32, 64, 128)
-        assert sorted(view.variant_order) == [1, 2, 3] and view.borrowed_texels >= 0
+        assert sorted(view.variant_order) == [1, 2, 3, 4] and view.borrowed_texels >= 0
         img = np.asarray(Image.open(d).convert('RGBA'))
         # Every variant's card centre lands on its own visible render.
         for i, v in enumerate(card.variants):
@@ -142,10 +143,10 @@ def _plane_uv(card: CardSpec, index: int):
 def test_proxy_blades_use_their_variant_without_extra_triangles(tmp_path):
     staged = _stage(tmp_path / 'stage')
     one, _ = bake_runtime_textures(
-        staged, tmp_path / 'stage', tmp_path / 'rt1', workers=1, visual=VisualSettings(billboard_variants=1)
+        staged, tmp_path / 'stage', tmp_path / 'rt1', workers=1, quality='medium', visual=plain(billboard_variants=1)
     )
     three, _ = bake_runtime_textures(
-        staged, tmp_path / 'stage', tmp_path / 'rt3', workers=1, visual=VisualSettings(billboard_variants=3)
+        staged, tmp_path / 'stage', tmp_path / 'rt3', workers=1, quality='medium', visual=plain(billboard_variants=3)
     )
     gid = tmp_path / 'Commonwealthx0001y0002.gid'
     _write_gid(gid, MODEL, 600)
@@ -160,8 +161,8 @@ def test_proxy_blades_use_their_variant_without_extra_triangles(tmp_path):
         assert tri_b == tri_a  # same polygon type: same triangles
     assert len(b.shapes) == len(a.shapes)  # the variants share the shapes
     # The UVs of the blades fall in the slot of the variant their position picks.
-    pick = variants.variant_indices(cell.cell_x, cell.cell_y, cell.groups[0].instances, 3, CELL_SIZE)
-    assert len(set(pick.tolist())) == 3
+    pick = variants.variant_indices(cell.cell_x, cell.cell_y, cell.groups[0].instances, 4, CELL_SIZE)
+    assert len(set(pick.tolist())) == 4 == len(card.variants)
     shape = b.shapes[0]
     vpi = shape.vertices_per_instance
     blade_uv = shape.uvs.reshape(-1, vpi, 2).mean(axis=1)
@@ -174,7 +175,7 @@ def test_proxy_blades_use_their_variant_without_extra_triangles(tmp_path):
 def test_one_variant_is_the_previous_bake(tmp_path):
     staged = _stage(tmp_path / 'stage')
     cards, _ = bake_runtime_textures(
-        staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, visual=VisualSettings(billboard_variants=1)
+        staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, quality='medium', visual=plain(billboard_variants=1)
     )
     card = cards[MODEL]
     assert card.variants == () and card.uv_transforms == ()
@@ -182,12 +183,12 @@ def test_one_variant_is_the_previous_bake(tmp_path):
 
 
 def test_setting():
-    assert VisualSettings().billboard_variants == 4
+    assert plain().billboard_variants == 4
     from fo4grasslod.visual import from_mapping
 
     assert from_mapping({'billboard_variants': '1'}, strict=True).billboard_variants == 1
-    assert from_mapping({'billboard_variants': '8'}, strict=True).billboard_variants == 8  # 0.2.9.31
-    with pytest.raises(ValueError, match='Billboard variants'):
+    assert from_mapping({'billboard_variants': '8'}, strict=True).billboard_variants == 8
+    with pytest.raises(ValueError, match='Minimum billboard variants'):
         from_mapping({'billboard_variants': 9}, strict=True)
 
 
@@ -201,18 +202,19 @@ def test_events_point_the_preview_at_variation_1_and_carry_every_card(tmp_path):
         tmp_path / 'stage',
         tmp_path / 'rt',
         workers=1,
-        visual=VisualSettings(billboard_variants=3),
+        quality='medium',
+        visual=plain(billboard_variants=3),
         events=events.append,
     )
     card, view = cards[MODEL], bakes[MODEL].views[0]
     tex = next(e for e in events if e['type'] == 'texture')
     x, y, w, h = tex['tile']
-    assert tex['variants'] == 3 and (y, h) == (0, view.canvas_height) and w * 4 == view.canvas_width
+    assert tex['variants'] == 4 and (y, h) == (0, view.canvas_height) and w * 4 == view.canvas_width
     assert x == (view.variant_order.index(1)) * w  # variation 1's slot in the row
     su, sv, ou, ov = card.uv_transforms[0]
     assert (ou * view.canvas_width, su * view.canvas_width) == pytest.approx((x, w))
     model = events[-1]
-    assert model['type'] == 'model' and len(model['variants']) == 3
+    assert model['type'] == 'model' and len(model['variants']) == 4
     assert model['variants'][0] == model['planes'] == pipeline._preview_planes(MODEL, card)
     for v, planes in zip(card.variants, model['variants']):
         assert planes == pipeline._preview_planes(MODEL, v)

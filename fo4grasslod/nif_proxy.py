@@ -194,7 +194,7 @@ def _lighting_shader_block(
     vals.write(_p('3f', *((1.0, 1.0, 1.0) if passthru else (0.0, 0.0, 0.0))))  # specular color
     vals.write(_p('f', 1.0))  # specular strength
     # Subsurface rolloff: how far light wraps round the surface in the game's sun pass (0 = not
-    # at all, the value of every LOD shape before 0.2.9.27; Advanced > Light wrap).
+    # at all; Advanced > Light wrap).
     vals.write(_p('f', float(rolloff)))
     vals.write(_p('f', np.finfo(np.float32).max))
     vals.write(_p('f', float(backlight)))  # backlight power (Advanced > Backlight; default 1.0)

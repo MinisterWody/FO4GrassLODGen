@@ -1,6 +1,5 @@
-"""Grass sealed inside buildings and rocks: the sealed-space test (0.2.9.78; the wider grid,
-0.2.9.80; the sky test, hidden grass, 0.2.9.81). Grass cache culling runs it at Medium, and
-with the sky test at Strong (0.2.9.82).
+"""Grass sealed inside buildings and rocks: the sealed-space test, with the sky test for hidden
+grass. Grass cache culling runs it at Medium, and with the sky test at Strong.
 
 The grass test (``collisiongrid``, No Grass In Objects' test) removes a blade when collision
 touches it within 150 units above its base. Grass deep inside a hollow building or a big rock
@@ -11,8 +10,8 @@ rock not at all.
 
 The collision near a cell (on the culling's layers) and the land go into a grid of ``VOX``-unit
 cubes, cell-local (the cell's south-west corner at the origin). The grid reaches ``margins``
-(west, east, south, north) past the cell: ``NARROW`` (``SEAL_MARGIN`` on every side, ``GRID`` x
-``GRID`` columns), or ``WIDE_MARGIN`` on the sides the culling widens:
+(west, east, south, north) past the cell: ``NARROW`` (``SEAL_MARGIN`` on every side, 192 x 192
+columns), or ``WIDE_MARGIN`` on the sides the culling widens:
 
 - land: a cube wholly below the lowest of its column's four corner heights is solid;
 - a triangle makes solid every cube its box test touches (``collisiongrid.box_triangle_overlap``,
@@ -31,7 +30,7 @@ north, south or above) and no side of the grid there; it is undecided when its p
 pocket beside its solid cube, is. Gaps narrower than about a cube (seams between kit pieces)
 seal; door-, window- and courtyard-sized openings let the pocket out.
 
-Hidden grass (0.2.9.81). A pocket with any way out is open, even when the way out bends: up a
+Hidden grass. A pocket with any way out is open, even when the way out bends: up a
 gap behind a wall, along an attic, out through a broken wall upstairs. Nobody outside can see
 grass like that. With the test's ``sky`` directions (``sky_directions``), a blade the test
 leaves (open or undecided) looks out along each direction from the centre of its cube, cube by
@@ -46,14 +45,14 @@ the grass sees through it: grass just inside a doorway or right under a hole in 
 grass deeper inside, or with only a window to look out of, does not.
 
 This is the reference. The Rust twin (seal.rs) decides the same blades: it fills a column only
-when a pocket reaches it, and a line asks only the cubes it crosses (0.2.9.83), from the same
+when a pocket reaches it, and a line asks only the cubes it crosses, from the same
 tests on the same cubes.
 
 The land's heights at the grid's corners (``ground_lattice``) are grassgen.sample_land_v's. The
 corners in a land cell are always at cell-local multiples of VOX, so the triangle sample_land_v
 takes each from is the same in every land cell: it is worked out once (``_corner_pattern``),
 and a land cell needs only the normals of those triangles (``land_planes``, made as
-sample_land_v makes them) and each corner's height from them (0.2.9.83).
+sample_land_v makes them) and each corner's height from them.
 """
 
 from __future__ import annotations
@@ -69,11 +68,10 @@ SEAL_MARGIN = 1024.0
 # A widened side reaches over the whole neighbouring cell.
 WIDE_MARGIN = 4096.0
 NARROW = (SEAL_MARGIN,) * 4  # (west, east, south, north)
-GRID = int((CELL_SIZE + 2 * SEAL_MARGIN) / VOX)  # columns per side of the narrow grid: 192
 # A blade's answer: open (kept), sealed (removed), undecided (its pocket reaches only the
 # grid's sides), hidden (removed: with the sky test, it sees almost none of the sky).
 OPEN, SEALED, UNDECIDED, HIDDEN = 0, 1, 2, 3
-# The sky test (0.2.9.81): this many directions over the sky; a covered blade where fewer than
+# The sky test: this many directions over the sky; a covered blade where fewer than
 # SKY_MIN_RAYS of them get out of the grid is hidden.
 SKY_RAYS = 128
 SKY_MIN_RAYS = 3

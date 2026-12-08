@@ -18,10 +18,11 @@ from fo4grasslod.thinning import ThinSettings
 
 from test_lod_density import _cell
 from test_pipeline_bake import MODEL, _stage, _write_gid, small_view_raster  # noqa: F401  (autouse fixture)
+import plain_look
 
 
 def test_settings_and_command_line():
-    plain, shipped = visual.VisualSettings(), visual.shipped()
+    plain, shipped = plain_look.plain(), visual.VisualSettings()
     assert (plain.lod_level, plain.lod8, plain.lod8_share, plain.lod4_share) == ('4', False, None, 100.0)
     assert (shipped.lod_level, shipped.lod4_density, shipped.lod8_density) == ('4', 75.0, 25.0)
     assert shipped.lod4_share == shipped.lod_density == 75.0 and not shipped.lod8_thinning
@@ -82,7 +83,7 @@ def test_lod8_cards_are_taken_from_the_lod4_cards(tmp_path):
     src, staged, n = _meadow(tmp_path)
     stage = tmp_path / '_staging'
     seen = []
-    look = visual.VisualSettings(lod_level='4+8', lod4_density=60, lod8_density=20)
+    look = plain_look.plain(lod_level='4+8', lod4_density=60, lod8_density=20)
     s = staged()
     lod = pipeline._LodDensity(str(src), stage, s, look, lambda _p, m: seen.append(m))
     lod.written()
@@ -90,30 +91,30 @@ def test_lod8_cards_are_taken_from_the_lod4_cards(tmp_path):
     assert lod.report.kept == round(0.6 * n) and abs(lod.report8.kept - round(0.2 * n)) <= 1
     p4, p8 = _points(lod.folder), _points(lod.folder8)
     assert len(p4) == lod.report.kept and len(p8) == lod.report8.kept and p8 < p4
-    assert s.placements['landscape\\grass\\meadow.nif'] == lod.report.kept  # (Auto variants: the LOD4 counts)
+    assert s.placements['landscape\\grass\\meadow.nif'] == lod.report.kept  # (the variant plan: the LOD4 counts)
     assert any(m.startswith('LOD4 density: kept') for m in seen)
     assert any(m.startswith(f'LOD8 density: kept {lod.report8.kept:,} of {n:,}') for m in seen), seen
     assert thinning.lod_folder('NukaWorld', 8) == 'LodGrass8_NukaWorld'
 
     # LOD4 at 100 %: the LOD4 level is the cache itself, LOD8 is thinned from it
-    lod = pipeline._LodDensity(str(src), stage, staged(), visual.VisualSettings(lod_level='4+8', lod8_density=30))
+    lod = pipeline._LodDensity(str(src), stage, staged(), plain_look.plain(lod_level='4+8', lod8_density=30))
     lod.written()
     assert lod.folder == str(src) and lod.report is None and Path(lod.folder8) == stage / 'LodGrass8'
     assert lod.report8.kept == round(0.3 * n) and _points(lod.folder8) < _points(src)
     # LOD8 as dense as LOD4: the LOD4 copy serves both
     lod = pipeline._LodDensity(
-        str(src), stage, staged(), visual.VisualSettings(lod_level='4+8', lod4_density=50, lod8_density=50)
+        str(src), stage, staged(), plain_look.plain(lod_level='4+8', lod4_density=50, lod8_density=50)
     )
     lod.written()
     assert lod.folder8 == lod.folder == str(stage / 'LodGrass') and lod.report8 is None
     # every card at both levels: no run, the cache serves both
     lod = pipeline._LodDensity(
-        str(src), stage, staged(), visual.VisualSettings(lod_level='4+8', lod4_density=100, lod8_density=100)
+        str(src), stage, staged(), plain_look.plain(lod_level='4+8', lod4_density=100, lod8_density=100)
     )
     lod.written()
     assert not lod.active and lod.folder8 == lod.folder == str(src)
     # LOD4 only: no LOD8 level
-    lod = pipeline._LodDensity(str(src), stage, staged(), visual.VisualSettings(lod_density=50))
+    lod = pipeline._LodDensity(str(src), stage, staged(), plain_look.plain(lod_density=50))
     lod.written()
     assert lod.folder8 is None and lod.report8 is None
 
@@ -124,14 +125,14 @@ def _rows(path):
 
 def test_proxies_of_both_levels_in_one_archive(tmp_path):
     staged = _stage(tmp_path / 'stage')
-    cards, _ = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1)
+    cards, _ = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, quality='medium')
     gids, gids8 = tmp_path / 'gids', tmp_path / 'gids8'
     gids.mkdir()
     gids8.mkdir()
     _write_gid(gids / 'Commonwealthx0000y0000.gid', MODEL, 300, seed=1)
     _write_gid(gids / 'Commonwealthx0001y0000.gid', MODEL, 200, seed=2)
     _write_gid(gids8 / 'Commonwealthx0000y0000.gid', MODEL, 90, seed=1)
-    look = visual.VisualSettings(light_wrap=100)
+    look = plain_look.plain(light_wrap=100)
     plain = build_commonwealth(gids, cards, tmp_path / 'plain', workers=1, visual=look)
     s = build_commonwealth(gids, cards, tmp_path / 'gen', workers=1, visual=look, lod8_dir=gids8)
     # the LOD4 numbers are as without LOD8; the LOD8 level's are its own
@@ -218,18 +219,18 @@ def test_a_two_worldspace_build_with_lod8(tmp_path, monkeypatch, early):
     LOD density started early or beside the bake."""
     import json
 
-    from fo4grasslod.ba2 import read_ba2
+    from reference_ba2 import read_ba2
 
     from test_worldspaces import _two_world_build
 
     # (the test cache is a sparse scatter: lone cards are not protected, so each level gets its share
     # exactly; with protection the log says how many more a level kept)
-    look = visual.VisualSettings(lod_level='4+8', lod4_density=60, lod8_density=20, protect_lone=False)
+    look = plain_look.plain(lod_level='4+8', lod4_density=60, lod8_density=20, protect_lone=False)
     plain, _ = _two_world_build(
         tmp_path / 'plain',
         monkeypatch,
         ('Commonwealth', 'DLC03FarHarbor'),
-        visual=visual.VisualSettings(lod_density=60, protect_lone=False),
+        visual=plain_look.plain(lod_density=60, protect_lone=False),
     )
     s, out = _two_world_build(
         tmp_path / 'lod8', monkeypatch, ('Commonwealth', 'DLC03FarHarbor'), early=early, visual=look

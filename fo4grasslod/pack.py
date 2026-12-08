@@ -199,7 +199,9 @@ def read_texture_header(path: Path) -> TextureHeader | str:
 
 
 def _name_fields(name: str) -> tuple[int, bytes, int]:
-    directory, _, file_name = name.rpartition('\\')
+    """The record's name hash, extension and folder hash (of the name in lower case, as the game
+    looks it up)."""
+    directory, _, file_name = name.lower().rpartition('\\')
     stem, dot, ext = file_name.rpartition('.')
     if not dot:
         stem, ext = file_name, ''
@@ -255,9 +257,10 @@ class ArchiveWriter:
         """Write the archive; returns its size. ``progress(done_bytes)`` after every file (bytes
         of the files read)."""
         rec = DX10_RECORD if self.kind == 'DX10' else GNRL_RECORD
-        names = [norm(n) for n, _p in items]
+        # (the names keep their case; their hashes are of the lower case)
+        names = [n.replace('/', '\\').lstrip('\\') for n, _p in items]
         items = [(n, pth, self.kind == 'DX10') for n, pth in items]
-        if len(set(names)) != len(names):
+        if len({norm(n) for n in names}) != len(names):
             raise PackError(f'{self.path.name}: two files with the same name')
         tmp = self.path.with_name(self.path.name + '.tmp')
         threads = threads or min(16, os.cpu_count() or 1)

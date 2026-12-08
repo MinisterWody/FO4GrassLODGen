@@ -193,7 +193,7 @@
     "tags": [
       "Game"
     ],
-    "text": "The folder holding your grass cache, the Commonwealth*.gid files. Other worldspaces in the folder, such as Far Harbor, are listed in the log and left out.",
+    "text": "The folder holding your grass cache, the Commonwealth*.gid files. Worldspaces in the folder that are not ticked are listed in the log and left out.",
     "off": {
       "generated": "Cache generation is on, so the cache comes from the load order."
     }
@@ -203,7 +203,7 @@
     "tags": [
       "Game"
     ],
-    "text": "FO4Edit64.exe or xEdit64.exe. The tool runs it once during staging to copy your load order's grass meshes, materials and textures; its window closes by itself (it may show \"Not Responding\" for a moment). With Mod Organizer 2, start this tool through MO2 so FO4Edit sees the same load order. Found by itself when possible."
+    "text": "FO4Edit64.exe, xFOEdit64.exe or xEdit64.exe, found by itself when possible; the 32-bit FO4Edit.exe, xFOEdit.exe or xEdit.exe when there is no 64-bit one. It is started in Fallout 4 mode, so a renamed xEdit works too. Used for a game file the built-in reader cannot read, or for all of them with Game file reader set to xEdit (see there): it copies your load order's grass meshes, materials and textures, and its window closes by itself (it may show \"Not Responding\" for a moment). With Mod Organizer 2, start this tool through MO2 so it (and FO4Edit) sees the same load order."
   },
   "resource_reader": {
     "title": "Game file reader",
@@ -258,16 +258,13 @@
     "default": "Light"
   },
   "billboard_variants": {
-    "title": "Billboard variants",
+    "title": "Minimum billboard variants",
     "tags": [
       "Game",
       "Needs build"
     ],
-    "text": "Renders per grass type, each with the model turned to another angle; every placed blade picks one. Breaks up the repeating look of a field at no triangle cost; the texture grows with each variant. Auto: 4 per grass type, and with Build atlas as many more (up to 8) as the atlas has room for at the size 4 each need: one more for every type while that fits, then one more at a time down the list of most placed types. Untick Auto to set a count from 1 to 8 for all; without Build atlas 3 costs as much as 4 and 5 to 7 as much as 8. The 3D preview's Variation menu shows them all.",
-    "default": "Auto",
-    "off": {
-      "auto": "Auto is on: the build chooses. Untick Auto to set a count."
-    }
+    "text": "Renders per grass type, each with the model turned to another angle; every placed blade picks one. Breaks up the repeating look of a field at no triangle cost. Every grass type gets at least this many, then more where the texture has room at no extra memory: with Build atlas, as many as fit in the atlas this minimum needs (one more for every type while that fits, then the most placed types first); without it, up to the width each texture takes anyway (3 becomes 4, 5 to 7 become 8). More variants only cost build time. The 3D preview's Variation menu shows them all.",
+    "default": "4"
   },
   "sort_blades": {
     "title": "Split blades by arm",
@@ -574,7 +571,7 @@
       "Game",
       "Needs build"
     ],
-    "text": "All grass textures in one diffuse and one smooth/spec texture, so xLODGen can merge the grass of a LOD block into fewer meshes (fewer draw calls). The atlas is larger than the separate textures and is always loaded whole: 8192×8192 is about 171 MB of video memory. Above 16384 a side the build keeps separate textures and says so. Auto billboard variants fill its free space.",
+    "text": "All grass textures in one diffuse and one smooth/spec texture, so xLODGen can merge the grass of a LOD block into fewer meshes (fewer draw calls). The atlas is larger than the separate textures and is always loaded whole: 8192×8192 is about 171 MB of video memory. Above 16384 a side the build keeps separate textures and says so. It is as large as Minimum billboard variants needs, and more variants fill its free space.",
     "default": "on"
   },
   "renderer": {
@@ -614,12 +611,12 @@
   "start": {
     "title": "Start Full Build",
     "tags": [],
-    "text": "Stages the load order with FO4Edit, makes the textures and proxy meshes, then opens xLODGen if its path is set. Settings are kept for next time."
+    "text": "Empties Output\\Runtime, reads your load order's grass files, makes the textures and proxy meshes, then opens xLODGen if its path is set. Settings are kept for next time."
   },
   "open_output": {
     "title": "Open Output Folder",
     "tags": [],
-    "text": "Opens Output in the tool's folder. Runtime holds the finished LOD and grass textures; _generation the proxies and options file."
+    "text": "Opens Output in the tool's folder. Runtime holds the finished LOD and grass textures (emptied at the start of each build); _generation the proxies and options file; Packed the zips Clean up and pack writes."
   },
   "clean_up_pack": {
     "title": "Clean up and pack",

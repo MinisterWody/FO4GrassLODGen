@@ -12,6 +12,10 @@ from collections.abc import Iterable
 # per-instance allowance and is used only for Auto worker selection.
 _BASE_WORKER_BYTES = 96 * 1024**2
 _BYTES_PER_INSTANCE = 4096
+# The Rust code builds the proxies on threads of the build's own process: a thread has no
+# interpreter of its own, only its cell's placements and the proxy it writes (measured: a few
+# MiB a thread for cells of 6,324 placements). The per-placement allowance is the process one.
+_BASE_THREAD_BYTES = 8 * 1024**2
 _DEFAULT_RESERVE_FRACTION = 0.20
 
 
@@ -99,11 +103,18 @@ class _Machine:
         return None if self.available_ram is None else max(0, self.available_ram - self.reserve)
 
 
-def _machine(reserve_fraction: float) -> _Machine:
+def available_ram() -> int | None:
+    """The physical RAM available now (bytes), or None when it cannot be measured."""
+    return _physical_memory_info_bytes()[1]
+
+
+def _machine(reserve_fraction: float, available: int | None = None) -> _Machine:
     reserve_fraction = float(reserve_fraction)
     if not 0.0 <= reserve_fraction <= 0.90:
         raise ValueError('RAM reserve fraction must be between 0.00 and 0.90')
     total_ram, available_ram = _physical_memory_info_bytes()
+    if available is not None:
+        available_ram = available
     reserve = int(total_ram * reserve_fraction) if total_ram is not None else 2 * 1024**3
     return _Machine(max(1, int(os.cpu_count() or 1)), total_ram, available_ram, reserve_fraction, reserve)
 
@@ -151,9 +162,11 @@ def _selection(
     )
 
 
-def estimate_worker_bytes(max_cell_instances: int) -> int:
+def estimate_worker_bytes(max_cell_instances: int, threads: bool = False) -> int:
+    """Peak memory of a proxy worker building a cell of ``max_cell_instances`` placements: a
+    process of its own, or a thread of the build's process (``threads``)."""
     max_cell_instances = max(0, int(max_cell_instances))
-    return _BASE_WORKER_BYTES + max_cell_instances * _BYTES_PER_INSTANCE
+    return (_BASE_THREAD_BYTES if threads else _BASE_WORKER_BYTES) + max_cell_instances * _BYTES_PER_INSTANCE
 
 
 def choose_worker_count(
@@ -161,14 +174,19 @@ def choose_worker_count(
     instance_counts: Iterable[int],
     reserve_fraction: float = _DEFAULT_RESERVE_FRACTION,
     held_bytes: int = 0,
+    available: int | None = None,
+    threads: bool = False,
 ) -> WorkerSelection:
-    """Proxy-cell worker processes: Auto fits the largest cell's estimate into available RAM.
+    """Proxy-cell workers: Auto fits the largest cell's estimate into available RAM. The workers
+    are processes, or threads of this process with ``threads`` (the Rust code's).
 
     ``held_bytes``: memory something else is about to take meanwhile (the atlas,
-    written alongside the proxies), left out of Auto's budget."""
+    written alongside the proxies), left out of Auto's budget. ``available``: the RAM available
+    as read before that started (available_ram()), so what it has taken by now is not left out a
+    second time."""
     max_instances = max((int(x) for x in instance_counts), default=0)
-    m = _machine(reserve_fraction)
-    per_worker = estimate_worker_bytes(max_instances)
+    m = _machine(reserve_fraction, available)
+    per_worker = estimate_worker_bytes(max_instances, threads)
     req = _requested_count(requested)
     if req is None:
         if m.available_ram is None:
@@ -183,7 +201,7 @@ def choose_worker_count(
             reason = (
                 f'RAM-driven Auto: {m.available_ram / 1024**3:.1f} GiB available; '
                 f'reserving {m.reserve / 1024**3:.1f} GiB; '
-                f'~{per_worker / 1024**2:.0f} MiB estimated per worker'
+                f'~{per_worker / 1024**2:.0f} MiB estimated per {"thread" if threads else "worker"}'
             )
             if held_bytes:
                 reason += f'; {held_bytes / 1024**3:.1f} GiB left for the atlas written meanwhile'

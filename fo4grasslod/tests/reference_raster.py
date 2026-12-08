@@ -1,4 +1,4 @@
-"""The 0.2.9.19 rasteriser, kept verbatim as the reference the current one must match byte for byte."""
+"""A plain rasteriser, the reference the current one must match byte for byte."""
 
 from __future__ import annotations
 

@@ -22,18 +22,18 @@ import synthetic_assets  # noqa: E402
 
 # ------------------------------------------------------------------ LOD density
 def _eliminate_reference(x, y, kind, radius, settings, salt):
-    """The rounds as 0.2.9.34 ran them: every pair looked at in every round."""
+    """The rounds with every pair looked at in every round: the reference."""
     from fo4grasslod.thinning import (
         AREA_TILE,
         BATCH_SHARE,
         DUPLICATE_DISTANCE,
         MIN_BATCH,
         REACH_RADII,
-        neighbour_pairs,
         pair_weight,
         stable_hash,
     )
     from fo4grasslod.gid import CELL_SIZE
+    from test_lod_density import neighbour_pairs
 
     class Coverage:
         def __init__(self, x, y, area, tile):
@@ -314,16 +314,19 @@ def test_atlas_chains_on_threads_match_one_thread(monkeypatch):
         assert np.array_equal(a, b)
 
 
-# ------------------------------------------------------------------ Auto billboard variants
+# ------------------------------------------------------------------ billboard variants
 @pytest.mark.parametrize('workers', [1, 2])
 def test_dropped_variants_are_decided_before_any_texture_is_written(tmp_path, monkeypatch, workers):
-    """With a plan too generous (cards planned as if they never reach past their tiles) Auto
-    drops variants again; each texture is still written once, with the final count."""
+    """With a plan too generous (more variations than the atlas holds) the fit drops variants
+    again; each texture is still written once, with the final count."""
     staged = synthetic_assets.make_models(tmp_path / 'stage', 6, 7)
-    real = pipeline._row_entries
-    monkeypatch.setattr(
-        pipeline, '_row_entries', lambda m, r, n: [(k, w, h, (0.0, 0.0, 0.0, 0.0)) for k, w, h, _o in real(m, r, n)]
-    )
+    real = pipeline.plan_variant_counts
+
+    def generous(rendered, look, priority, keys):
+        counts, pad, info = real(rendered, look, priority, keys)
+        return {m: n + 6 for m, n in counts.items()}, pad, info
+
+    monkeypatch.setattr(pipeline, 'plan_variant_counts', generous)
     finished = []
     real_assemble = pipeline._assemble_model
     monkeypatch.setattr(
@@ -338,7 +341,7 @@ def test_dropped_variants_are_decided_before_any_texture_is_written(tmp_path, mo
         tmp_path / 'rt',
         workers=workers,
         quality='high',
-        visual=dataclasses.replace(visual.shipped(), card_trim='off'),
+        visual=dataclasses.replace(visual.VisualSettings(), card_trim='off'),
         atlas_info=info,
         events=events.append,
         timings=timings,
@@ -357,7 +360,7 @@ def test_dropped_variants_are_decided_before_any_texture_is_written(tmp_path, mo
 
 
 def test_timings_line_has_the_parts_of_staging_the_assets():
-    """0.2.9.75: where the staging of the grass assets goes, to a tenth of a second."""
+    """Where the staging of the grass assets goes, to a tenth of a second."""
     text = pipeline.timings_text(
         {
             'staging': 20,
@@ -461,7 +464,7 @@ def test_lod_density_runs_alongside_the_first_renders(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, '_render_tile', render)
     monkeypatch.setattr(pipeline, 'thin_cache', thin)
     monkeypatch.setattr(pipeline, 'plan_variant_counts', plan)
-    summary, _events = _full_build(tmp_path, monkeypatch, visual=visual.shipped())
+    summary, _events = _full_build(tmp_path, monkeypatch, visual=visual.VisualSettings())
     # (it waited for a render: had it run before the bake, the wait would have timed out)
     assert order == [('thin', 'lod-density', True), ('thinned',), ('plan',)]
     assert summary.lod_thinning['kept'] < summary.lod_thinning['cards']

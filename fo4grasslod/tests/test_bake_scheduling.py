@@ -9,7 +9,6 @@ from collections import deque
 import numpy as np
 from fo4grasslod import pipeline
 from fo4grasslod.pipeline import bake_runtime_textures
-from fo4grasslod.variants import MAX_VARIANTS
 from fo4grasslod.visual import VisualSettings
 from test_auto_variants import DEEP, MODEL, WIDE, _models
 import time
@@ -38,17 +37,17 @@ def test_variations_rendered_while_lod_density_runs_are_the_same(tmp_path, monke
     plans = []
     real_plan = pipeline.plan_variant_counts
 
-    def plan(rendered, look, priority):
-        counts, pad, info = real_plan(rendered, look, priority)
+    def plan(rendered, look, priority, keys):
+        counts, pad, info = real_plan(rendered, look, priority, keys)
         plans.append(dict(counts))
         if len(plans) == 1 and waiting_run:
             # the guess: one variation fewer for the first model, one more for the last
             a, b = sorted(counts)[0], sorted(counts)[-1]
-            counts = {**counts, a: counts[a] - 1, b: min(MAX_VARIANTS, counts[b] + 1)}
+            counts = {**counts, a: counts[a] - 1, b: counts[b] + 1}
         return counts, pad, info
 
     monkeypatch.setattr(pipeline, 'plan_variant_counts', plan)
-    look = VisualSettings(variants_auto=True, build_atlas=True, card_trim='light')
+    look = VisualSettings(build_atlas=True, card_trim='light')
     # what LOD density leaves: the reverse of the staged order, so the guess is wrong where
     # the priority decides
     after = {DEEP: 100, MODEL.lower(): 500, WIDE: 900}
@@ -86,9 +85,10 @@ def test_variations_rendered_while_lod_density_runs_are_the_same(tmp_path, monke
     assert waiting[0] == plain[0] and waiting[1] == plain[1] and waiting[2]['counts'] == plain[2]['counts']
     assert 'variations_waiting' not in plain[3] and 'variations_waiting' in waiting[3]
     w = waiting[2]['while_waiting']
-    assert plain[4] == sum(2 * n for n in plain[2]['counts'].values())
+    used = sum(2 * n for n in plain[2]['counts'].values())
+    assert used <= plain[4] <= used + 2 * plain[2]['dropped']  # (a variation dropped again was rendered)
     assert waiting[4] == plain[4] + w['unused']  # only what the guess had and the plan has not
-    assert w['right'] == 1 and w['missing'] == 2 and w['unused'] == 2 * (plans[1][max(plans[1])] < MAX_VARIANTS)
+    assert w['right'] == 1 and w['missing'] == 2 and w['unused'] == 2
     assert 'rendered while LOD density ran' in pipeline.variant_plan_text(waiting[2])
 
 
@@ -117,8 +117,9 @@ def test_a_free_worker_goes_on_with_its_own_models():
     assert a.pick(ready, [2, 3], states, True) == (2, 1)
     # worker 3 holds none: the render of the model fewest workers hold (z, held by none)
     assert a.pick(ready, [3], states, True) == (3, 2)
-    # with only models held by two workers waiting, a free worker opens the next model
+    # with only models a worker holds waiting, a free worker opens the next model
     assert a.pick(deque([('y', 0, 1)]), [3], states, True) == (3, None)
+    assert a.pick(deque([('x', 0, 1)]), [3], states, True) == (3, None)
     assert a.pick(deque([('y', 0, 1)]), [3], states, False) == (3, 0)  # (no model left)
     # a finish needs no textures: it goes before renders of models held elsewhere
     assert a.pick(deque([('y', 0, 1), ('x', None, 0)]), [3], states, True) == (3, 1)

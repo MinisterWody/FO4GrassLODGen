@@ -344,15 +344,15 @@ class TextureLook:
     detail_strength: float = DEFAULT_DETAIL_STRENGTH
     brightness: float = DEFAULT_LOD_GRASS_BRIGHTNESS
     tint: tuple[float, float, float] = (1.0, 1.0, 1.0)
-    base_darkening: float = 0.0
-    darkening_height: float = 40.0
+    base_darkening: float = 5.0
+    darkening_height: float = 20.0
     alpha_cutoff: int = 128
     terrain_brightness: float = 0.0
     alpha_boost: float = 100.0  # percent
-    brightness_reference: str = 'legacy'
-    ambient_occlusion: float = 0.0  # percent
-    middle_darkening: float = 0.0  # percent
-    middle_width: float = 30.0  # percent of the tuft's half-width
+    brightness_reference: str = 'calibrated'
+    ambient_occlusion: float = 100.0  # percent
+    middle_darkening: float = 20.0  # percent
+    middle_width: float = 20.0  # percent of the tuft's half-width
 
 
 def write_look_source(

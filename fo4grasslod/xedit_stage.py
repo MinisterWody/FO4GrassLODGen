@@ -238,9 +238,8 @@ class XEditSession:
     persistent=True (default): xEdit is launched once; each copy() hands the running
     script a new job and gets the result back in milliseconds.
 
-    persistent=False: one launch per copy(), the 0.2.8.2-and-earlier behaviour. The session
-    switches to this automatically if a running xEdit stops answering jobs, so the
-    worst case is the old speed, never a different result.
+    persistent=False: one launch per copy(). The session switches to this automatically if a
+    running xEdit stops answering jobs, so the worst case is slower, never a different result.
     """
 
     def __init__(
@@ -333,7 +332,7 @@ class XEditSession:
     def start(self) -> None:
         """Launch xEdit now so it loads the load order while Python does other work."""
         if self.persistent and not self._closed and self._proc is None:
-            print('[xEdit] starting single staging session', flush=True)
+            print(f'[xEdit] starting single staging session ({self.exe.name})', flush=True)
             self._launch()
 
     def _wait_result(self, seq: int) -> CopyResult:

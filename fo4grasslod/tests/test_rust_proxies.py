@@ -13,9 +13,10 @@ import pytest
 from fo4grasslod import rust, pipeline
 from fo4grasslod.gid import CACHE_BLOCK_CELLS, CELL_RE, CELL_SIZE
 from fo4grasslod.terrain import TerrainBrightness
-from fo4grasslod.visual import VisualSettings, shipped
 
 from test_pipeline_bake import MODEL, _stage, small_view_raster  # noqa: F401  (autouse fixture)
+from fo4grasslod.visual import VisualSettings
+from plain_look import plain
 
 
 @pytest.fixture()
@@ -153,9 +154,9 @@ def _build(tmp_path, gids, cards, look, mode, tag, workers=2, events=None):
 
 
 LOOKS = {
-    'shipped': shipped(),
-    'plain': VisualSettings(normal_bake='off'),
-    'wrap': VisualSettings(normal_bake='off', light_wrap=30.0, backlight_reference='material', normal_map='detail'),
+    'shipped': VisualSettings(),
+    'plain': plain(normal_bake='off'),
+    'wrap': plain(normal_bake='off', light_wrap=30.0, backlight_reference='material', normal_map='detail'),
 }
 
 
@@ -201,8 +202,10 @@ def test_proxies_rust_are_the_python(tmp_path, fresh_rust, quality, look, extra)
 def test_proxies_with_the_contour_bake_are_built_in_python(tmp_path, fresh_rust):
     need_library()
     staged = _stage(tmp_path / 'stage')
-    look = VisualSettings()  # Contour
-    cards, _ = pipeline.bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, visual=look)
+    look = plain()  # Contour
+    cards, _ = pipeline.bake_runtime_textures(
+        staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, quality='medium', visual=look
+    )
     gids = _cache(tmp_path / 'gids', seed=3, cells=2)
     _build(tmp_path, gids, _cards(cards[MODEL]), look, 'on', 'c')
     assert rust.parity()['proxies']['verdict'].startswith('python: the Contour and Lean bakes')
@@ -212,7 +215,9 @@ def test_a_model_without_a_card_stops_the_build_as_before(tmp_path, fresh_rust):
     need_library()
     staged = _stage(tmp_path / 'stage')
     look = LOOKS['plain']
-    cards, _ = pipeline.bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, visual=look)
+    cards, _ = pipeline.bake_runtime_textures(
+        staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, quality='medium', visual=look
+    )
     gids = _cache(tmp_path / 'gids', seed=4, cells=3)
     some = {k: v for k, v in _cards(cards[MODEL]).items() if 'weed' not in k}
     errors = {}

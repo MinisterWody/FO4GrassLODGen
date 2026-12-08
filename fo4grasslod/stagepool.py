@@ -1,15 +1,13 @@
 """One pool of worker processes for the grass cache's generation and its culling.
 
-Each of the two used to start its own spawned workers (all cores but one), and starting them
-took seconds: a fresh Python per worker that imports numpy and this package (on the user's
-machine about 4.6 s of the culling's survey, most of it starting its 27 workers). The pool is
-started when staging begins, so the workers start while the load order and the plugins are
-read; generation and culling then use the same workers in turn.
+Starting spawned workers takes seconds: a fresh Python per worker that imports numpy and this
+package (on the user's machine about 4.6 s for 27 workers). The pool is started when staging
+begins, so the workers start while the load order and the plugins are read; generation and
+culling then use the same workers in turn.
 
 What a worker needs (``_init_worker``'s arguments) goes through a file: a task names its
 context, and a worker loads a context the first time it sees it, so every worker runs the same
-initialisation as it did in a pool of its own, once, before its first task. The tasks and their
-results are the same as before.
+initialisation as it would in a pool of its own, once, before its first task.
 """
 
 from __future__ import annotations

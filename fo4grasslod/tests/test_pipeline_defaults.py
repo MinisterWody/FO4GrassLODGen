@@ -1,6 +1,5 @@
-"""The own pipeline is the default (the Rust code on, the built-in reader for the game
-files). Settings saved before then held the old default, 'check', which moves to the new one
-once; a 'check' chosen after that is kept."""
+"""The WebUI's pipeline defaults: the Rust code on, the built-in reader for the game files, the
+GPU renderer. A saved choice is kept as saved; the Python API keeps 'check' and the CPU."""
 
 from __future__ import annotations
 
@@ -33,17 +32,13 @@ def test_no_settings_mean_the_own_pipeline(settings):
     assert got['rust'] == 'on' and got['resource_reader'] == 'own'
 
 
-def test_the_old_default_moves_once(settings):
+def test_a_saved_choice_is_kept(settings):
     webui, path, load = settings
-    got = load({'rust': 'check', 'resource_reader': 'check', 'workers': 'auto'})
-    assert got['rust'] == 'on' and got['resource_reader'] == 'own'
-    # other choices made before 0.2.9.51 stay
-    got = load({'rust': 'off', 'resource_reader': 'xedit'})
-    assert got['rust'] == 'off' and got['resource_reader'] == 'xedit'
-    # 'check' chosen and saved stays too
+    for rust, reader in (('check', 'check'), ('off', 'xedit'), ('on', 'own')):
+        got = load({'rust': rust, 'resource_reader': reader, 'workers': 'auto'})
+        assert got['rust'] == rust and got['resource_reader'] == reader
     webui._save_settings({'rust': 'check', 'resource_reader': 'check', 'workers': 'auto'})
     saved = json.loads(path.read_text(encoding='utf-8'))
-    assert saved['pipeline_defaults'] == webui.PIPELINE_DEFAULTS
     assert saved['rust'] == 'check' and saved['resource_reader'] == 'check'
     got = webui._load_settings()
     assert got['rust'] == 'check' and got['resource_reader'] == 'check'
@@ -72,39 +67,21 @@ def test_the_webui_sends_and_reads_the_rust_setting_by_its_name():
     assert 'native' not in page.lower() and 'native' not in script.lower()
 
 
-def test_a_setting_saved_as_native_is_read_as_rust(tmp_path, monkeypatch):
-    import json
-
-    import webui
-
-    path = tmp_path / 'settings.json'
-    path.write_text(json.dumps({'native': 'off', 'pipeline_defaults': webui.PIPELINE_DEFAULTS}))
-    monkeypatch.setattr(webui, 'SETTINGS_FILE', path)
-    got = webui._load_settings()
-    assert got['rust'] == 'off' and 'native' not in got
+def test_names_the_settings_no_longer_have_are_not_read(settings):
+    _, _, load = settings
+    got = load({'native': 'off', 'cull_sealed': True, 'cull_hidden': True, 'variants_auto': False})
+    assert got['rust'] == 'on' and got['cull_grass'] == 'strong' and got['billboard_variants'] == 4.0
 
 
-def test_the_gpu_renderer_default_moves_once(settings):
-    """0.2.9.64: the GPU renderer is the default. 'cpu' saved before then was the old default
-    and moves to 'gpu' once; 'cpu' chosen after that is kept."""
+def test_the_gpu_renderer_is_the_default(settings):
     webui, path, load = settings
     assert load()['renderer'] == 'gpu'  # no settings
-    for saved_with in (None, '0.2.9.51', '0.2.9.63', 'unreadable'):
-        saved = {'renderer': 'cpu', 'rust': 'off', 'resource_reader': 'xedit'}
-        if saved_with is not None:
-            saved['pipeline_defaults'] = saved_with
-        got = load(saved)
-        assert got['renderer'] == 'gpu' and got['pipeline_defaults'] == webui.PIPELINE_DEFAULTS
-        assert got['rust'] == 'off' and got['resource_reader'] == 'xedit'
-    # 0.2.9.51's move does not run again for settings saved after it
-    got = load({'renderer': 'cpu', 'rust': 'check', 'resource_reader': 'check', 'pipeline_defaults': '0.2.9.51'})
-    assert got['renderer'] == 'gpu' and got['rust'] == 'check' and got['resource_reader'] == 'check'
-    # 'cpu' chosen and saved now stays
+    assert load({'renderer': 'cpu'})['renderer'] == 'cpu'
+    assert load({'renderer': 'nonsense'})['renderer'] == 'gpu'
     webui._save_settings({'renderer': 'cpu', 'workers': 'auto'})
     saved = json.loads(path.read_text(encoding='utf-8'))
-    assert saved['pipeline_defaults'] == '0.2.9.64' and saved['renderer'] == 'cpu'
+    assert saved['renderer'] == 'cpu' and 'pipeline_defaults' not in saved
     assert webui._load_settings()['renderer'] == 'cpu'
-    assert load({'renderer': 'nonsense', 'pipeline_defaults': '0.2.9.64'})['renderer'] == 'gpu'
 
 
 def test_the_library_renderer_stays_the_cpu():

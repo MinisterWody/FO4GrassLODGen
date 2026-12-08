@@ -39,11 +39,16 @@ _real_size = pipeline.select_analysis_render_size
 pipeline.select_analysis_render_size = lambda m, mat, root: (256, *_real_size(m, mat, root)[1:])
 pipeline.ANALYSIS_RENDER_MAX = 256
 pipeline.stage_active_assets = fake_stage
-# FAKE_BUILD_TIGHT_PLAN: Auto billboard variants plans as if no card reached past its texture, so
-# the finished atlas needs more room and variants are dropped again.
+# FAKE_BUILD_TIGHT_PLAN: the variant plan gives every grass type more variations than the atlas
+# holds, so the finished cards need more room and variants are dropped again.
 if os.environ.get('FAKE_BUILD_TIGHT_PLAN'):
-    _entries = pipeline._row_entries
-    pipeline._row_entries = lambda m, r, n: [(k, w, h, (0.0, 0.0, 0.0, 0.0)) for k, w, h, _o in _entries(m, r, n)]
+    _plan = pipeline.plan_variant_counts
+
+    def _generous(rendered, look, priority, keys):
+        counts, pad, info = _plan(rendered, look, priority, keys)
+        return {m: n + 6 for m, n in counts.items()}, pad, info
+
+    pipeline.plan_variant_counts = _generous
 
 if __name__ == '__main__':
     raise SystemExit(cli.main(sys.argv[1:]))

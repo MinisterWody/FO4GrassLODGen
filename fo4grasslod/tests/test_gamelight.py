@@ -1,4 +1,4 @@
-"""The game's lighting in Python (fo4grasslod/gamelight.py) against the game's own buffers.
+"""The game's lighting in Python (fo4grasslod/gamelight.py, tests/reference_gamelight.py) against the game's own buffers.
 
 ``data/gamelight_samples.npz`` holds 600 pixels from each of two frames captured in Fallout 4
 1.11.240 with the GrassLODCapture plugin (real grass, grass LOD and other surfaces): what the
@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from fo4grasslod import gamelight as gl
+import reference_gamelight as gl
 
 SAMPLES = Path(__file__).parent / 'data' / 'gamelight_samples.npz'
 FRAMES = ('clear', 'hazy')
@@ -77,7 +77,7 @@ def test_each_surface_kind_is_matched(frames, frame):
 
 @pytest.mark.parametrize('frame', FRAMES)
 def test_wrap_and_backlight_take_the_albedo_twice(frames, frame):
-    """The preview before 0.2.9.26 applied backlight once; that is far from the game's buffer."""
+    """Backlight and wrap take the albedo twice: once is far from the game's buffer."""
     s = frames[frame]
     m = (s['cls'] <= 2) & ((s['n'] * s['L']).sum(-1) < -0.2) & (s['shadow'] > 0.9)
     assert m.sum() > 40
@@ -141,11 +141,10 @@ def test_haze_measured_from_the_frame(frames, frame):
 @pytest.mark.parametrize('frame', FRAMES)
 def test_tone_map_and_grading(frames, frame):
     s = frames[frame]
-    data = gl.load_lighting()
     toned = gl.tone_map(s['hazed'], _preset(frame)['tone'])
     e = _rel(toned, s['toned'])
     assert np.median(e) < 0.012 and np.percentile(e, 90) < 0.03
-    graded = gl.grade(s['toned'], data['lut_values'])
+    graded = gl.grade(s['toned'], gl.lut_values())
     d = np.abs(graded - s['graded']) * 255.0
     assert np.median(d) < 1.0 and np.percentile(d, 95) < 3.0, (np.median(d), np.percentile(d, 95))
 
@@ -154,7 +153,6 @@ def test_tone_map_and_grading(frames, frame):
 def test_whole_chain_lands_on_the_screen_colour(frames, frame):
     """From the G-buffer to the graded colour, with the frame's own shadow and occlusion per pixel."""
     s = frames[frame]
-    data = gl.load_lighting()
     P = _preset(frame)
     albedo, (light, spec) = _lights(s)
     c = gl.composite(albedo, light, spec, s['occlusion'])
@@ -172,7 +170,7 @@ def test_whole_chain_lands_on_the_screen_colour(frames, frame):
             gl.fog_factors(fog, float(s['distance'][i])),
         )
         out[i] = (x + gl.haze(P['haze'], float(s['distance'][i]), np.array([cos[i]])))[0]
-    screen = gl.grade(gl.tone_map(out, P['tone']), data['lut_values']) * 255.0
+    screen = gl.grade(gl.tone_map(out, P['tone']), gl.lut_values()) * 255.0
     game = s['graded'] * 255.0
     near = s['distance'] < 20000
     for kind in (1, 2):
@@ -209,8 +207,8 @@ def test_real_grass_gloss_in_the_frames_is_the_squared_smoothness(frames):
 def test_lighting_file():
     data = gl.load_lighting()
     assert [p['id'] for p in data['presets']] == ['clear', 'hazy']
-    assert data['lut_values'].shape == (16, 16, 16, 3)
-    lut = data['lut_values']
+    assert gl.lut_values().shape == (16, 16, 16, 3)
+    lut = gl.lut_values()
     assert np.all(lut[0, 0, 0] < 0.02) and np.all(lut[15, 15, 15] > 0.98)
     for p in data['presets']:
         assert 0.4 < gl.exposure(p['tone']) < 2.0

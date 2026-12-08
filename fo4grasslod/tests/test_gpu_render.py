@@ -9,10 +9,10 @@ import pytest
 
 from fo4grasslod import ao, billboard, gpu_render, pipeline
 from fo4grasslod.pipeline import bake_runtime_textures
-from fo4grasslod.visual import VisualSettings
 
 from test_pipeline_bake import MODEL, _stage, small_view_raster  # noqa: F401  (autouse fixture)
 from PIL import Image
+from plain_look import plain
 
 GPU, WHY = gpu_render.available()
 needs_gpu = pytest.mark.skipif(not GPU, reason=f'no GPU: {WHY}')
@@ -142,7 +142,7 @@ def test_gpu_is_the_default_and_the_setting_reaches_the_cli(tmp_path, monkeypatc
         assert seen.get('renderer') == want
     with pytest.raises(ValueError):
         bake_runtime_textures(_stage(tmp_path / 's'), tmp_path / 's', tmp_path / 'x', workers=1, renderer='tpu')
-    assert VisualSettings()  # (the renderer is not a look setting)
+    assert plain()  # (the renderer is not a look setting)
 
 
 @needs_gpu

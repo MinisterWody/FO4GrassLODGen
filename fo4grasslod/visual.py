@@ -20,11 +20,10 @@ LOD density:       the share of the grass cards the LOD keeps (thinning.py) and 
 Performance:       card trim (smaller cards that give up stray texels), build atlas (one
                    diffuse + one smooth/spec texture for all grass), render scale (the
                    resolution grass is rendered at before it is reduced to its texture).
-(Detail strength and Brightness predate this module and keep their own options.)
+(Detail strength and Brightness have their own options.)
 
-Two sets of defaults: ``VisualSettings()`` is the plain look, what the pipeline uses when given no settings. The options'
-defaults (``Option.default``, :func:`shipped`) are what the WebUI and the command line start
-from: the user's tested build (defaults.VISUAL).
+``VisualSettings()`` and the options' defaults are the same: what a new build starts from, in the
+WebUI, on the command line and in the pipeline (the build the user tested in game, see defaults.py).
 """
 
 from __future__ import annotations
@@ -33,9 +32,7 @@ import argparse
 import math
 from dataclasses import asdict, dataclass
 
-from . import defaults as _shipped
 from .shading import BRIGHTNESS_REFERENCES, SPEC_GLOSS_RANGE, V_BASE_UP
-from .variants import MAX_VARIANTS
 
 NORMAL_BAKES = ('contour', 'lean', 'off')  # off: the card's own frame
 NORMAL_MAPS = ('off', 'detail', 'dome', 'both')  # normalmap.py
@@ -57,7 +54,7 @@ CHOICES = {
     'normal_map': (NORMAL_MAPS, 'Normal map must be off, detail, dome or both.'),
     'card_trim': (CARD_TRIMS, 'Card trim must be off, light, medium or strong.'),
     'render_scale': (tuple(RENDER_SCALES), 'Render scale must be full, half or quarter.'),
-    'brightness_reference': (BRIGHTNESS_REFERENCES, 'Brightness reference must be calibrated, source or legacy.'),
+    'brightness_reference': (BRIGHTNESS_REFERENCES, 'Brightness reference must be calibrated or source.'),
     'backlight_reference': (BACKLIGHT_REFERENCES, 'Backlight source must be fixed or material.'),
     'lod_level': (LOD_LEVELS, 'LOD level must be 4 or 4+8.'),
 }
@@ -66,13 +63,11 @@ SWITCHES = (
     'game_gloss',
     'sort_blades',
     'smooth_distant_normals',
-    'variants_auto',
     'protect_lone',
     'remove_duplicates',
 )  # on/off options
-# Auto billboard variants: every grass type starts at this many, and with Build atlas
-# gets more, up to MAX_VARIANTS, while the atlas stays the size these need.
-AUTO_VARIANTS_BASE = 4
+# The Minimum billboard variants setting's highest value
+VARIANTS_SETTING_MAX = 8
 _TRUE = ('1', 'true', 'on', 'yes')
 _FALSE = ('0', 'false', 'off', 'no')
 
@@ -90,40 +85,47 @@ class Option:
 
 
 OPTIONS: tuple[Option, ...] = (
-    Option('variants_auto', '--variants-auto', False, label='Auto billboard variants'),
-    Option('billboard_variants', '--billboard-variants', 4.0, 1.0, float(MAX_VARIANTS), 0, 'Billboard variants'),
+    Option(
+        'billboard_variants',
+        '--billboard-variants',
+        4.0,
+        1.0,
+        float(VARIANTS_SETTING_MAX),
+        0,
+        'Minimum billboard variants',
+    ),
     Option('tint_r', '--tint-r', 1.0, 0.5, 1.5, 2, 'Colour tint red'),
     Option('tint_g', '--tint-g', 1.0, 0.5, 1.5, 2, 'Colour tint green'),
     Option('tint_b', '--tint-b', 1.0, 0.5, 1.5, 2, 'Colour tint blue'),
-    Option('ambient_occlusion', '--ambient-occlusion', 0.0, 0.0, 100.0, 0, 'Ambient occlusion', '%'),
-    Option('base_darkening', '--base-darkening', 0.0, 0.0, 60.0, 0, 'Base darkening', '%'),
-    Option('darkening_height', '--darkening-height', 40.0, 10.0, 100.0, 0, 'Darkening height', '%'),
-    Option('middle_darkening', '--middle-darkening', 0.0, 0.0, 60.0, 0, 'Core darkening', '%'),
-    Option('middle_width', '--middle-width', 30.0, 10.0, 100.0, 0, 'Core width', '%'),
+    Option('ambient_occlusion', '--ambient-occlusion', 100.0, 0.0, 100.0, 0, 'Ambient occlusion', '%'),
+    Option('base_darkening', '--base-darkening', 5.0, 0.0, 60.0, 0, 'Base darkening', '%'),
+    Option('darkening_height', '--darkening-height', 20.0, 10.0, 100.0, 0, 'Darkening height', '%'),
+    Option('middle_darkening', '--middle-darkening', 20.0, 0.0, 60.0, 0, 'Core darkening', '%'),
+    Option('middle_width', '--middle-width', 20.0, 10.0, 100.0, 0, 'Core width', '%'),
     Option('alpha_cutoff', '--alpha-cutoff', 128.0, 64.0, 192.0, 0, 'Alpha cutoff'),
     Option('alpha_boost', '--alpha-boost', 100.0, 0.0, 100.0, 0, 'Alpha boost', '%'),
-    Option('brightness_reference', '--brightness-reference', 'legacy', label='Brightness reference'),
+    Option('brightness_reference', '--brightness-reference', 'calibrated', label='Brightness reference'),
     Option('terrain_brightness', '--terrain-brightness', 0.0, 0.0, 100.0, 0, 'Terrain shading', '%'),
-    Option('lod_specular', '--lod-specular', 35.0, 0.0, 100.0, 0, 'Specular strength', '%'),
+    Option('lod_specular', '--lod-specular', 0.0, 0.0, 100.0, 0, 'Specular strength', '%'),
     Option('specular_spread', '--specular-spread', 0.0, 0.0, 100.0, 0, 'Specular coverage', '%'),
     Option('specular_gloss', '--specular-gloss', SPEC_GLOSS_RANGE, 0.0, 0.7, 2, 'Gloss limit'),
-    Option('game_gloss', '--game-gloss', False, label='Gloss matching'),
+    Option('game_gloss', '--game-gloss', True, label='Gloss matching'),
     Option('backlight', '--backlight', 100.0, 0.0, 100.0, 0, 'Backlight', '%'),
     Option('backlight_reference', '--backlight-reference', 'fixed', label='Backlight source'),
-    Option('light_wrap', '--light-wrap', 0.0, 0.0, 100.0, 0, 'Light wrap', '%'),
-    Option('normal_bake', '--normal-bake', 'contour', label='Normal bake'),
+    Option('light_wrap', '--light-wrap', 100.0, 0.0, 100.0, 0, 'Light wrap', '%'),
+    Option('normal_bake', '--normal-bake', 'off', label='Normal bake'),
     Option('contour_tilt', '--contour-tilt', DEFAULT_CONTOUR_TILT, 0.0, 85.0, 1, 'Contour tilt', ' degrees'),
     Option('lean_angle', '--lean-angle', 24.0, 10.0, 45.0, 1, 'Lean angle', ' degrees'),
     Option('up_blend', '--up-blend', 0.0, 0.0, 100.0, 0, 'Up blend', '%'),
-    Option('normal_map', '--normal-map', 'off', label='Normal map'),
-    Option('normal_map_strength', '--normal-map-strength', 100.0, 0.0, 400.0, 0, 'Normal map strength', '%'),
-    Option('smooth_distant_normals', '--smooth-distant-normals', False, label='Normal map filtering'),
-    Option('sort_blades', '--sort-blades', False, label='Split blades by arm'),
+    Option('normal_map', '--normal-map', 'detail', label='Normal map'),
+    Option('normal_map_strength', '--normal-map-strength', 400.0, 0.0, 400.0, 0, 'Normal map strength', '%'),
+    Option('smooth_distant_normals', '--smooth-distant-normals', True, label='Normal map filtering'),
+    Option('sort_blades', '--sort-blades', True, label='Split blades by arm'),
     Option('card_trim', '--card-trim', 'light', label='Card trim'),
     Option('render_scale', '--render-scale', 'full', label='Render scale'),
-    Option('build_atlas', '--build-atlas', False, label='Build atlas'),
+    Option('build_atlas', '--build-atlas', True, label='Build atlas'),
     # LOD density and Culling: 100 % keeps every card (no thinning).
-    Option('lod_density', '--lod-density', 100.0, 10.0, 100.0, 0, 'LOD density', '%'),
+    Option('lod_density', '--lod-density', 75.0, 10.0, 100.0, 0, 'LOD density', '%'),
     Option('area_density', '--area-density', 2.0, 0.0, 4.0, 1, 'Area weighting'),
     Option('cell_density', '--cell-density', 2.0, 0.0, 4.0, 1, 'Cell weighting'),
     Option('type_balance', '--type-balance', 0.0, 0.0, 100.0, 0, 'Type balance', '%'),
@@ -132,51 +134,46 @@ OPTIONS: tuple[Option, ...] = (
     Option('protect_lone', '--protect-lone', True, label='Protect lone grass'),
     Option('remove_duplicates', '--remove-duplicates', True, label='Remove duplicates'),
     Option('lod_level', '--lod-level', '4', label='LOD level'),
-    Option('lod4_density', '--lod4-density', 100.0, 10.0, 100.0, 0, 'LOD4 density', '%'),
+    Option('lod4_density', '--lod4-density', 75.0, 10.0, 100.0, 0, 'LOD4 density', '%'),
     Option('lod8_density', '--lod8-density', 25.0, 10.0, 100.0, 0, 'LOD8 density', '%'),
-)
-OPTIONS = tuple(
-    Option(o.name, o.flag, _shipped.VISUAL.get(o.name, o.default), o.low, o.high, o.digits, o.label, o.unit)
-    for o in OPTIONS
 )
 BY_NAME = {o.name: o for o in OPTIONS}
 
 
 @dataclass(frozen=True)
 class VisualSettings:
-    variants_auto: bool = False
     billboard_variants: float = 4.0
     tint_r: float = 1.0
     tint_g: float = 1.0
     tint_b: float = 1.0
-    ambient_occlusion: float = 0.0
-    base_darkening: float = 0.0
-    darkening_height: float = 40.0
-    middle_darkening: float = 0.0
-    middle_width: float = 30.0
+    ambient_occlusion: float = 100.0
+    base_darkening: float = 5.0
+    darkening_height: float = 20.0
+    middle_darkening: float = 20.0
+    middle_width: float = 20.0
     alpha_cutoff: float = 128.0
     alpha_boost: float = 100.0
-    brightness_reference: str = 'legacy'
+    brightness_reference: str = 'calibrated'
     terrain_brightness: float = 0.0
-    lod_specular: float = 35.0
+    lod_specular: float = 0.0
     specular_spread: float = 0.0
     specular_gloss: float = SPEC_GLOSS_RANGE
-    game_gloss: bool = False
+    game_gloss: bool = True
     backlight: float = 100.0
     backlight_reference: str = 'fixed'
-    light_wrap: float = 0.0
-    normal_bake: str = 'contour'
+    light_wrap: float = 100.0
+    normal_bake: str = 'off'
     contour_tilt: float = DEFAULT_CONTOUR_TILT
     lean_angle: float = 24.0
     up_blend: float = 0.0
-    normal_map: str = 'off'
-    normal_map_strength: float = 100.0
-    smooth_distant_normals: bool = False
-    sort_blades: bool = False
+    normal_map: str = 'detail'
+    normal_map_strength: float = 400.0
+    smooth_distant_normals: bool = True
+    sort_blades: bool = True
     card_trim: str = 'light'
     render_scale: str = 'full'
-    build_atlas: bool = False
-    lod_density: float = 100.0
+    build_atlas: bool = True
+    lod_density: float = 75.0
     area_density: float = 2.0
     cell_density: float = 2.0
     type_balance: float = 0.0
@@ -185,7 +182,7 @@ class VisualSettings:
     protect_lone: bool = True
     remove_duplicates: bool = True
     lod_level: str = '4'
-    lod4_density: float = 100.0
+    lod4_density: float = 75.0
     lod8_density: float = 25.0
 
     @property
@@ -245,15 +242,10 @@ class VisualSettings:
 
     @property
     def variant_count(self) -> int:
-        """Billboard variants of every grass type, or with Auto the count each starts at
-        (with Build atlas the bake gives some more, pipeline.bake_runtime_textures)."""
-        return AUTO_VARIANTS_BASE if self.variants_auto else max(1, int(self.billboard_variants))
-
-    @property
-    def auto_variants(self) -> bool:
-        """Auto with Build atlas: the variants fill the atlas (without it there is no shared
-        space to fill, and Auto is AUTO_VARIANTS_BASE)."""
-        return self.variants_auto and self.build_atlas
+        """The least billboard variants of every grass type: what the bake renders first and
+        sizes the Build atlas by; it gives more where the textures have room
+        (pipeline.bake_runtime_textures)."""
+        return max(1, int(self.billboard_variants))
 
     @property
     def shared_specular(self) -> bool:
@@ -378,6 +370,17 @@ def add_arguments(ap) -> None:
                 'With --normal-bake off it is an ordinary normal map of the card',
             )
             continue
+        if o.name == 'billboard_variants':
+            ap.add_argument(
+                o.flag,
+                default=None,
+                help=f'The least billboard variants per grass type, 1 to {VARIANTS_SETTING_MAX} (default '
+                f'{o.default:g}): renders of the grass model turned to other angles, each placed blade picks one. '
+                'The build adds more where the textures have room at no extra memory: with --build-atlas as many '
+                'as fit in the atlas this minimum needs, without it up to the width each texture takes anyway '
+                '(3 becomes 4, 5 to 7 become 8)',
+            )
+            continue
         if o.name == 'card_trim':
             ap.add_argument(
                 o.flag,
@@ -392,8 +395,7 @@ def add_arguments(ap) -> None:
                 choices=BRIGHTNESS_REFERENCES,
                 default=o.default,
                 help='What Brightness is a percentage of: calibrated (default; each grass type\'s own '
-                'match to its full grass, worked out by the build), source (the grass texture\'s own colour) '
-                'or legacy (the colour fitted in 0.2.9.12, darker and warmer than the source)',
+                'match to its full grass, worked out by the build) or source (the grass texture\'s own colour)',
             )
             continue
         if o.name == 'backlight_reference':
@@ -451,17 +453,11 @@ _SWITCH_HELP = {
     'protect_lone': 'With a LOD density below 100: never remove a lone grass card (no card of its grass '
     'within three footprint radii in the cache), even if fewer cards are removed than asked',
     'remove_duplicates': 'With a LOD density below 100: first remove cards of one grass on the same spot',
-    'variants_auto': 'Billboard variants chosen by the build: 4 per grass type, and with --build-atlas as many '
-    'more (up to 8) as the atlas has room for, evenly first, then the most placed grass types',
 }
 
 
 def from_args(args) -> VisualSettings:
     data = {o.name: getattr(args, o.name, None) for o in OPTIONS}
-    # A count given on the command line is meant to be used: it turns Auto off unless
-    # --variants-auto is given too.
-    if data.get('billboard_variants') is not None and data.get('variants_auto') is None:
-        data['variants_auto'] = False
     return from_mapping(data, strict=True)
 
 
@@ -474,8 +470,3 @@ def cli_arguments(v: VisualSettings) -> list[str]:
         else:
             out += [o.flag, value if isinstance(value, str) else f'{value:g}']
     return out
-
-
-def shipped() -> VisualSettings:
-    """The settings a new build starts from (the options' defaults, defaults.VISUAL)."""
-    return from_mapping({}, strict=False)

@@ -1,13 +1,13 @@
 """The lit 3D preview's shader (LIT_FS in app.js) in Python: what one pixel must come out as.
 
-The lighting is ``fo4grasslod.gamelight`` (the game's passes, checked against the game's own
+The lighting is ``reference_gamelight`` (the game's passes, checked against the game's own
 buffers in test_gamelight.py). This module adds what the preview does before it: the G-buffer
 normal from the vertex frame and the map, and the material values as the page hands them over.
 """
 
 import numpy as np
 
-from fo4grasslod import gamelight as gl
+import reference_gamelight as gl
 
 sun_direction = gl.sun_direction
 
@@ -56,7 +56,6 @@ def shade(q):
     multiplied by), cutoff (0..1), backlight and wrap (as the G-buffer stores them), sunHeight,
     sunDir, weather (a lighting id), seenFrom (game units). With ``flat`` the pixel is Compare's
     bare ground instead: only eye, the sun, weather and seenFrom count."""
-    data = gl.load_lighting()
     P = preset(q.get('weather'))
     eye = np.asarray(q['eye'], float)
     rows = view_rows(eye)
@@ -88,7 +87,7 @@ def shade(q):
         np.array([wrap]),
         L,
         P,
-        data['lut_values'],
+        gl.lut_values(),
         q.get('seenFrom', 8000.0),
     )
     return np.clip(out[0], 0.0, 1.0) * 255.0

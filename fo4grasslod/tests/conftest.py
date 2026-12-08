@@ -8,17 +8,21 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 # These modules pin what one render per view produces (canvas sizes, texel ranges, exact
-# card UVs). They run with a single billboard variant; test_billboard_variants.py covers more.
+# card UVs): they run with a single billboard variant; test_billboard_variants.py covers more.
 SINGLE_VARIANT_MODULES = {'test_live_panels', 'test_pipeline_bake', 'test_preview_3d', 'test_quality'}
 
 
 @pytest.fixture(autouse=True)
-def _single_billboard_variant(request, monkeypatch):
-    if request.module.__name__.rsplit('.', 1)[-1] in SINGLE_VARIANT_MODULES:
-        from fo4grasslod import pipeline
-        from fo4grasslod.visual import VisualSettings
+def _plain_look(request, monkeypatch):
+    """Where a test gives the pipeline no visual settings, it uses the plain look the tests pin
+    their textures, cards and renders with (plain_look.py); a test of the shipped look gives
+    VisualSettings()."""
+    from fo4grasslod import pipeline
+    from fo4grasslod.visual import VisualSettings
+    from plain_look import PLAIN
 
-        monkeypatch.setattr(pipeline, 'VisualSettings', functools.partial(VisualSettings, billboard_variants=1.0))
+    one = {'billboard_variants': 1.0} if request.module.__name__.rsplit('.', 1)[-1] in SINGLE_VARIANT_MODULES else {}
+    monkeypatch.setattr(pipeline, 'VisualSettings', functools.partial(VisualSettings, **PLAIN, **one))
 
 
 @pytest.fixture(autouse=True)

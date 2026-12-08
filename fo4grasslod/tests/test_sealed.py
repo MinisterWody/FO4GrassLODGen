@@ -1,8 +1,8 @@
-"""The sealed-space test (0.2.9.78): sealed.py, its Rust twin (seal.rs) and the culling with it
-(its places in the cull report with their teleports, 0.2.9.79; the grid widened where a space
-reaches its side, 0.2.9.80; the sky test, hidden grass, the undecided places and places named
-after the collision above them, 0.2.9.81; the same answers with less work, and the test's parts
-timed, 0.2.9.83).
+"""The sealed-space test: sealed.py, its Rust twin (seal.rs) and the culling with it
+(its places in the cull report with their teleports; the grid widened where a space
+reaches its side; the sky test, hidden grass, the undecided places and places named
+after the collision above them; the same answers with less work, and the test's parts
+timed).
 
 Grass deep inside a hollow building or a rock touches no collision within the grass test's 150
 units, like grass under an overpass or a tree. The sealed-space test removes it only where the
@@ -26,6 +26,9 @@ from fo4grasslod import collisiongrid as cg
 from fo4grasslod import grasscull as gc
 from fo4grasslod import grassgen, nifcollision, rust, sealed
 from fo4grasslod.materials import staged_path
+
+# columns per side of the narrow grid: 192
+_GRID = int((cg.CELL_SIZE + 2 * sealed.SEAL_MARGIN) / sealed.VOX)
 
 C = 2048.0  # the scenes stand in the middle of cell (0, 0)
 
@@ -386,7 +389,7 @@ def test_points_outside_the_grid_or_not_finite_stay():
         sealed.dims((1024, 1000, 1024, 1024))
 
 
-# ----------------------------------------------------------------------------- the sky test (0.2.9.81)
+# ----------------------------------------------------------------------------- the sky test
 def test_sky_directions_spread_by_cosine_in_alternating_order():
     d = SKY
     assert d.shape == (sealed.SKY_RAYS, 3) and d.flags['C_CONTIGUOUS']
@@ -489,8 +492,8 @@ def test_ground_lattice_follows_the_land_and_leaves_missing_land_out():
     lands[(1, 1)] = None
     cx, cy = 5, -3
     g = sealed.ground_lattice(cx, cy, lands)
-    assert g.shape == (sealed.GRID + 1, sealed.GRID + 1)
-    off = -sealed.SEAL_MARGIN + np.arange(sealed.GRID + 1) * sealed.VOX
+    assert g.shape == (_GRID + 1, _GRID + 1)
+    off = -sealed.SEAL_MARGIN + np.arange(_GRID + 1) * sealed.VOX
     for i, j in ((0, 0), (40, 77), (32, 32), (160, 31), (192, 100), (17, 192)):
         wx, wy = cx * 4096 + off[i], cy * 4096 + off[j]
         dx, dy = int(np.floor(wx / 4096)) - cx, int(np.floor(wy / 4096)) - cy
@@ -516,7 +519,7 @@ def test_ground_lattice_follows_the_land_and_leaves_missing_land_out():
 
 
 def _lattice_by_sample(cx, cy, lands, margins=sealed.NARROW) -> np.ndarray:
-    """sealed.ground_lattice as 0.2.9.82 made it: grassgen.sample_land_v at every corner."""
+    """sealed.ground_lattice the plain way: grassgen.sample_land_v at every corner."""
     nx, ny = sealed.dims(margins)
     offx = -float(margins[0]) + np.arange(nx + 1) * sealed.VOX
     offy = -float(margins[2]) + np.arange(ny + 1) * sealed.VOX
@@ -542,7 +545,7 @@ def vhgt(rng) -> bytes:
 
 
 def test_the_lattice_from_the_corner_pattern_is_sample_land_v_s():
-    """0.2.9.83: ground_lattice takes each corner's triangle from a pattern worked out once, and
+    """ground_lattice takes each corner's triangle from a pattern worked out once, and
     each triangle's normal once per land cell; every corner's height is still sample_land_v's,
     to the bit, in narrow and widened grids, from a grassgen.Land or a LandSurface."""
     rng = np.random.default_rng(83)
@@ -571,7 +574,7 @@ def test_the_lattice_from_the_corner_pattern_is_sample_land_v_s():
 
 
 def test_the_culling_reads_only_the_heights_of_the_land():
-    """0.2.9.83: grassgen.land_heights gives decode_land's heights without the rest: the last
+    """grassgen.land_heights gives decode_land's heights without the rest: the last
     full VHGT (one too short is passed over), also after a subrecord sized by XXXX; flat at 0
     without one."""
     rng = np.random.default_rng(5)
@@ -994,7 +997,7 @@ def test_places_are_named_after_the_collision_above_them(hall_scene, tmp_path):
 
 
 def _above_mesh_by_mesh(job, points, collides) -> int:
-    """grasscull._above as 0.2.9.81 made it: the candidate meshes one after the other."""
+    """grasscull._above the plain way: the candidate meshes one after the other."""
     lo, hi = job.seal_box_min, job.seal_box_max
     if lo is None or not len(lo) or not len(points):
         return 0
@@ -1107,7 +1110,7 @@ def _naming_scene():
 
 
 def test_places_are_named_after_the_same_mesh_as_mesh_by_mesh():
-    """0.2.9.83 tests the candidate meshes' triangles all at once and keeps them placed for the
+    """The culling tests the candidate meshes' triangles all at once and keeps them placed for the
     cell's other places; each place gets the name the mesh-by-mesh test gave, also where two
     meshes are equally near above it (the first in seal_index)."""
     rng, job, collides = _naming_scene()
@@ -1130,7 +1133,7 @@ def test_places_are_named_after_the_same_mesh_as_mesh_by_mesh():
 
 
 def _places_every(job, points, collides) -> list[dict]:
-    """grasscull._places as 0.2.9.82 made it: every place named (mesh by mesh), then the most
+    """grasscull._places the plain way: every place named (mesh by mesh), then the most
     blades first and the first PLACES_PER_CELL kept."""
     tile = np.floor(points[:, :2] / gc.PLACE_TILE).astype(np.int64)
     keys, inv = np.unique(tile, axis=0, return_inverse=True)
@@ -1173,7 +1176,7 @@ def _places_every(job, points, collides) -> list[dict]:
 
 
 def test_only_the_places_a_cell_keeps_are_named(monkeypatch):
-    """0.2.9.83: _places names only its PLACES_PER_CELL places with the most blades; the list is
+    """_places names only its PLACES_PER_CELL places with the most blades; the list is
     the one naming every place and keeping those gave."""
     rng, job, collides = _naming_scene()
     for trial in range(5):
@@ -1195,7 +1198,7 @@ def test_only_the_places_a_cell_keeps_are_named(monkeypatch):
 
 
 def test_the_report_times_the_parts_of_the_sealed_test(hall_scene, tmp_path):
-    """0.2.9.83: the cull report's phases split the sealed-space test into its meshes, its land,
+    """The cull report's phases split the sealed-space test into its meshes, its land,
     in Rust its geometry, grid and sky test (every pass whose answers were used), naming the
     places, and each cell's whole time ('busy')."""
     more = _bent_more()
@@ -1320,7 +1323,7 @@ def test_a_space_past_the_widened_grid_stays_and_is_counted(hall_scene, tmp_path
     assert not (tube & removed)
     got = report.sealed
     assert got['widened_cells'] == 1 and got['widened_blades'] == 0 and got['undecided'] == len(tube)
-    # its places (0.2.9.81), named after the tunnel above them
+    # its places, named after the tunnel above them
     assert got['undecided_places'] and got['undecided_places'][0]['form'] == TUNNEL_FORM
     assert sum(pl['blades'] for pl in got['undecided_places']) == len(tube)
     # the cull report says so
@@ -1368,7 +1371,7 @@ def test_the_sealed_test_reads_the_meshes_of_its_wider_area(hall_scene, tmp_path
 
 # ----------------------------------------------------------------------------- the setting
 def test_the_culling_level_from_the_webui_and_cli_to_the_cull_request(tmp_path, monkeypatch, capsys):
-    """Grass cache culling's level (0.2.9.82): Off, Light, Medium (sealed spaces) or Strong (and
+    """Grass cache culling's level: Off, Light, Medium (sealed spaces) or Strong (and
     hidden grass; the default), from the page through the WebUI and the CLI to the cull."""
     import webui
     from fo4grasslod import cli, defaults, grasscull, pipeline, staging
@@ -1395,16 +1398,10 @@ def test_the_culling_level_from_the_webui_and_cli_to_the_cull_request(tmp_path, 
         assert level({**base, 'cull_grass': v}) == level({**base, 'cull_grass': v.capitalize()}) == v
     with pytest.raises(ValueError, match='Grass cache culling must be Off, Light, Medium or Strong'):
         webui._validate_payload({**base, 'cull_grass': 'extreme'})
-    # the three switches of settings saved before 0.2.9.82 give the matching level
-    for old, want in (
-        ({'cull_grass': False, 'cull_sealed': True, 'cull_hidden': True}, 'off'),
-        ({'cull_grass': True}, 'light'),
-        ({'cull_grass': True, 'cull_hidden': True}, 'light'),
-        ({'cull_grass': True, 'cull_sealed': True}, 'medium'),
-        ({'cull_grass': True, 'cull_sealed': True, 'cull_hidden': True}, 'strong'),
-        ({'cull_grass': 'true', 'cull_sealed': 'true'}, 'medium'),
-    ):
-        assert level({**base, **old}) == want, old
+    # an on/off value is not a level
+    for value in (True, False, 'true'):
+        with pytest.raises(ValueError, match='Grass cache culling must be'):
+            webui._validate_payload({**base, 'cull_grass': value})
     page = webui.HTML
     assert 'id="cull_grass"' in page and "cull_grass: $('cull_grass').value" in page
     assert '<option value="strong" selected>Strong</option>' in page
@@ -1422,12 +1419,10 @@ def test_the_culling_level_from_the_webui_and_cli_to_the_cull_request(tmp_path, 
     assert saved['cull_grass'] == 'medium' and 'cull_sealed' not in saved and 'cull_hidden' not in saved
     webui._save_settings({})
     assert json.loads(settings.read_text(encoding='utf-8'))['cull_grass'] == 'strong'
-    old = {'lod_density': 75, 'cull_grass': True, 'cull_sealed': True, 'cull_hidden': False}
-    settings.write_text(json.dumps(old), encoding='utf-8')
-    got = webui._load_settings()
-    assert got['cull_grass'] == 'medium' and 'cull_sealed' not in got and 'cull_hidden' not in got
-    # (settings from before culling was on by default carry its old default, off)
-    settings.write_text(json.dumps({'cull_grass': False}), encoding='utf-8')
+    settings.write_text(json.dumps({'cull_grass': 'light'}), encoding='utf-8')
+    assert webui._load_settings()['cull_grass'] == 'light'
+    # a value that is not a level: the default
+    settings.write_text(json.dumps({'cull_grass': True, 'cull_sealed': True}), encoding='utf-8')
     assert webui._load_settings()['cull_grass'] == 'strong'
 
     seen = {}
@@ -1436,9 +1431,7 @@ def test_the_culling_level_from_the_webui_and_cli_to_the_cull_request(tmp_path, 
     gen = ['--fo4edit', str(fo4), '--generate-gid']
     for args, want in (
         ([], flags[3]),
-        (['--cull-grass'], flags[1]),
         (['--cull-grass', 'off'], flags[0]),
-        (['--no-cull-grass'], flags[0]),
         (['--cull-grass', 'light'], flags[1]),
         (['--cull-grass', 'medium'], flags[2]),
         (['--cull-grass', 'strong'], flags[3]),
@@ -1450,10 +1443,13 @@ def test_the_culling_level_from_the_webui_and_cli_to_the_cull_request(tmp_path, 
     assert 'Grass cache culling: Strong (grass inside objects, sealed inside buildings and rocks, and under' in out
     assert 'Grass cache culling: Medium (grass inside objects and sealed inside buildings and rocks)' in out
     assert 'Grass cache culling: Light (grass inside objects); settings: ' in out
-    for gone in ('--cull-sealed', '--cull-hidden'):
+    for gone in ('--cull-sealed', '--cull-hidden', '--no-cull-grass'):
         with pytest.raises(SystemExit):
             cli.main([*gen, gone])
         assert 'unrecognized arguments' in capsys.readouterr().err
+    with pytest.raises(SystemExit):  # (a level is needed)
+        cli.main([*gen, '--cull-grass'])
+    assert 'expected one argument' in capsys.readouterr().err
 
     class Stop(Exception):
         pass
@@ -1475,6 +1471,7 @@ def test_the_culling_level_from_the_webui_and_cli_to_the_cull_request(tmp_path, 
                 cull_grass=g,
                 cull_sealed=s_,
                 cull_hidden=h,
+                quality='medium',
             )
         assert (seen['cull'].sealed, seen['cull'].hidden) == (s_, h)
     assert staging.CullRequest().sealed is False and staging.CullRequest().hidden is False
@@ -1537,13 +1534,11 @@ def test_staging_reads_the_land_and_reports_the_places(tmp_path, with_land):
 
     reports = tmp_path / 'reports'
     reports.mkdir()
-    (reports / 'sealed_places.txt').write_text('the list of a 0.2.9.78 build', encoding='utf-8')
     req = staging.CullRequest(str(ini), workers=1, report_dir=str(reports), sealed=True)
     out, report = staging.cull_grass_cache(Session(), stage, gids, req)
     removed = TC.culled_xy(out)
     hall = {(x, y) for x in range(16, 4096, 32) for y in range(16, 4096, 32) if 1408 < x < 2592 and 1558 < y < 2442}
-    # the places are in the cull report; the text file 0.2.9.78 wrote goes
-    assert not (reports / 'sealed_places.txt').exists()
+    # the places are in the cull report
     saved = json.loads((reports / gc.REPORT_NAME).read_text(encoding='utf-8'))['sealed']
     if not with_land:  # no land: every column is open, nothing is sealed
         assert not hall <= removed and report['sealed']['blades'] == 0
@@ -1552,10 +1547,8 @@ def test_staging_reads_the_land_and_reports_the_places(tmp_path, with_land):
     assert hall <= removed and report['sealed']['blades'] > 0
     first = saved['places'][0]
     assert first['model'] == 'meshes\\test\\hall.nif' and first['teleport'][0] == 'cow Commonwealth 0 0'
-    # without the test, the report's sealed part is empty, and no list is written
-    (reports / 'sealed_places.txt').write_text('the list of a 0.2.9.78 build', encoding='utf-8')
+    # without the test, the report's sealed part is empty
     staging.cull_grass_cache(Session(), stage, gids, staging.CullRequest(str(ini), workers=1, report_dir=str(reports)))
-    assert not (reports / 'sealed_places.txt').exists()
     assert json.loads((reports / gc.REPORT_NAME).read_text(encoding='utf-8'))['sealed'] == {}
 
 
@@ -1640,7 +1633,7 @@ def test_generation_hands_its_land_to_culling(tmp_path, monkeypatch):
 def test_staging_with_sealed_spaces_generates_culls_and_lists_each_worldspace(tmp_path, monkeypatch):
     """The staging of two worldspaces and a child with the generation and Sealed spaces: each
     worldspace's culling gets the land the generation read (the child its parent's) and reports
-    its places in its cull report (a 0.2.9.78 build's text files go); with nothing sealed the
+    its places in its cull report; with nothing sealed the
     culled cache is the one culled without the test."""
     import test_cache_folders as CF
     import test_worldspaces as TW
@@ -1658,9 +1651,6 @@ def test_staging_with_sealed_spaces_generates_culls_and_lists_each_worldspace(tm
         reports = tmp_path / f'r{sealed_on}'
         monkeypatch.setattr(staging, 'open_copy_session', CF._fake_session(data, stage))
         reports.mkdir()
-        old = ('sealed_places.txt', 'sealed_places_Coast.txt', 'sealed_places_Market.txt')
-        for name in old:
-            (reports / name).write_text('the list of a 0.2.9.78 build', encoding='utf-8')
         staged = staging.stage_active_assets(
             'fake.exe',
             'fake.pas',
@@ -1672,7 +1662,6 @@ def test_staging_with_sealed_spaces_generates_culls_and_lists_each_worldspace(tm
             cull=staging.CullRequest(workers=1, report_dir=str(reports), target_dir=str(target), sealed=sealed_on),
         )
         got[sealed_on] = {p.name: p.read_bytes() for p in target.iterdir()}
-        assert not list(reports.glob('sealed_places*.txt'))
         names = ('cull_report.json', 'cull_report_Coast.json', 'cull_report_Market.json')
         if not sealed_on:
             assert 'cull_land' not in staged.timings
@@ -1683,3 +1672,49 @@ def test_staging_with_sealed_spaces_generates_culls_and_lists_each_worldspace(tm
             assert sealed_part['blades'] == 0 and sealed_part['places'] == [] and sealed_part['teleport_help']
         assert 'cull_land' not in staged.timings  # (the generation's land was used)
     assert got[True] == got[False] and len(got[True]) == 3
+
+
+def test_places_too_small_for_the_report_are_not_named(hall_scene, tmp_path, monkeypatch):
+    """A place with fewer blades than the PLACES_KEPT with the most of the cells culled before has
+    cannot be in the report: it is not named (_Job.places_floor), and the report is the one
+    naming every place gives."""
+    rng, job, collides = _naming_scene()
+    for trial in range(5):
+        groups = []
+        for k, n in enumerate(rng.integers(1, 9, 40)):
+            x, y = 520.0 * (k % 5), 520.0 * (k // 5)
+            groups.append(
+                np.column_stack([x + rng.uniform(0, 200, n), y + rng.uniform(0, 200, n), rng.uniform(0, 100, n)])
+            )
+        pts = np.concatenate(groups)
+        every = gc._places(job, pts, collides)
+        floor = every[len(every) // 2]['blades']
+        calls: list = []
+        real = gc._above
+        monkeypatch.setattr(gc, '_above', lambda *a, real=real, calls=calls: calls.append(1) or real(*a))
+        got = gc._places(job, pts, collides, floor=floor)
+        monkeypatch.setattr(gc, '_above', real)
+        assert got == [p for p in every if p['blades'] >= floor] and len(calls) == len(got) < len(every), trial
+    # the floor: the fewest blades of the PLACES_KEPT with the most, of each kind (0 until there
+    # are that many)
+    ended = gc._Ended(3)
+    ended({'culled': 0, 'places': [{'blades': b} for b in range(1, gc.PLACES_KEPT)]})
+    assert ended.floor() == (0, 0, 0)
+    ended({'culled': 0, 'places': [{'blades': 50}, {'blades': 500}], 'hidden_places': [{'blades': 7}]})
+    assert ended.floor() == (2, 0, 0)
+    # a culling with it: the report is the one naming every place gives
+    TC.lattice_cache(hall_scene[1], 1, 0)
+    more = (
+        (
+            'meshes\\test\\bighall.nif',
+            boxes_nif(BIG_HALL),
+            (BIG_FORM, (4900, 2050, 0), 0, 1.0),
+            ((3700, 1600, -20), (6100, 2500, 616)),
+        ),
+    )
+    kw = {'more': more, 'sealed': True, 'land': _wide_lands(hall_scene)}
+    monkeypatch.setattr(gc, 'PLACES_KEPT', 1)
+    floored = _cull(hall_scene, tmp_path / 'floored', **kw)
+    monkeypatch.setattr(gc._Ended, 'floor', lambda self: (0, 0, 0))
+    every = _cull(hall_scene, tmp_path / 'every', **kw)
+    assert floored.sealed == every.sealed and len(floored.sealed['places']) == 1

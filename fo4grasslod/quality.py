@@ -27,12 +27,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 
+from .defaults import QUALITY as DEFAULT_QUALITY
+
 QUALITY_LOW = 'low'
 QUALITY_MEDIUM = 'medium'
 QUALITY_HIGH = 'high'
 QUALITY_ULTRA = 'ultra'
 QUALITIES = (QUALITY_LOW, QUALITY_MEDIUM, QUALITY_HIGH, QUALITY_ULTRA)
-DEFAULT_QUALITY = QUALITY_MEDIUM
 
 # The text shown for each choice, in the WebUI and on the command line.
 QUALITY_LABELS = {

@@ -62,8 +62,8 @@ class StagedAssets:
     brightness: dict[str, np.ndarray] = field(default_factory=dict)
     # File name of the grass cache cell with most placements of each model (3D preview patch).
     densest_cells: dict[str, str] = field(default_factory=dict)
-    # Placements of each model over the whole cache (the order Auto billboard
-    # variants gives extra variants in).
+    # Placements of each model over the whole cache (the order the billboard variants
+    # give extra variants in).
     placements: dict[str, int] = field(default_factory=dict)
     # Seconds of each staging step: see pipeline.timings_text.
     timings: dict[str, float] = field(default_factory=dict)
@@ -79,7 +79,7 @@ class StagedAssets:
     cull_reports: dict[str, dict] = field(default_factory=dict)
     # Every worldspace's generation report ({editor ID: report})
     generation_reports: dict[str, dict] = field(default_factory=dict)
-    # {worldspace: its files in gid_dir} (gid.discover_gid_worlds), for the bake (0.2.9.77)
+    # {worldspace: its files in gid_dir} (gid.discover_gid_worlds), for the bake
     listing: dict = field(default_factory=dict)
 
 
@@ -107,11 +107,11 @@ class CullRequest:
     # cull_report.json goes here ('' = beside the .gid files).
     report_dir: str = ''
     # Also remove the grass that stands in sealed spaces: inside buildings that cannot be entered and
-    # inside rocks (grasscull's sealed-space test, 0.2.9.78; needs the land of the worldspace;
+    # inside rocks (grasscull's sealed-space test; needs the land of the worldspace;
     # Grass cache culling Medium).
     sealed: bool = False
     # With sealed: also remove the covered grass that sees almost none of the sky (the sky
-    # test, hidden grass, 0.2.9.81; Grass cache culling Strong).
+    # test, hidden grass; Grass cache culling Strong).
     hidden: bool = False
 
 
@@ -138,7 +138,7 @@ INVENTORY_CHUNK = 400  # files per call of the Rust read (the progress moves bet
 
 class _Inventory:
     """``inventory_gid_models``'s sums, added up in the files' order: from the Python read of a
-    file (``python``), or from the Rust read of files a chunk at a time (``rust``, 0.2.9.75:
+    file (``python``), or from the Rust read of files a chunk at a time (``rust``:
     inventory.rs, without the GIL). Both call ``progress`` as the files are added."""
 
     def __init__(self, files, brightness, densest, progress):
@@ -227,8 +227,8 @@ class _Inventory:
 
 class _EarlyInventory:
     """Each worldspace's cache inventory (``inventory_gid_models``), read on a thread of its own
-    as soon as the worldspace is culled, in the culls' order (0.2.9.77: in the asset staging it
-    ran beside LOD density's writing and took 2.7 s, against 1.0-1.2 s beside the culls); the
+    as soon as the worldspace is culled, in the culls' order (beside the culls it takes about
+    1 s, in the asset staging beside LOD density's writing nearly three times as long); the
     asset staging takes them in the worldspaces' order (``take``)."""
 
     def __init__(self):
@@ -364,7 +364,7 @@ def _texture_resource(path: str) -> str:
 
 
 def _rest(seconds: float, marks: dict, *parts: str) -> float:
-    """What of ``seconds`` is in none of the ``parts`` timed in ``marks`` (0.2.9.76)."""
+    """What of ``seconds`` is in none of the ``parts`` timed in ``marks``."""
     return max(0.0, seconds - sum(marks.get(k, 0.0) for k in parts))
 
 
@@ -378,7 +378,7 @@ def clear_gid_folder(folder: str | Path, worlds=None) -> int:
     keep_others = worlds is not None
     want = {w.lower() for w in worlds or ()}
     try:
-        # (the listing tells the files: no stat of each, 0.2.9.76; see gid._gid_entries)
+        # (the listing tells the files: no stat of each; see gid._gid_entries)
         with os.scandir(root) as it:
             entries = list(it)
     except OSError:  # (no such folder)
@@ -408,9 +408,8 @@ def _reset_staging_root(staging_root: str | Path) -> Path:
     # Staging is a snapshot of the *current* winning resources, not a persistent cache.
     # Reusing files here can silently preserve an old mod/load-order winner across builds.
     if stage.exists():
-        # The earlier build's folder is renamed and removed beside this build (0.2.9.76: its
-        # thousands of files took seconds to delete on Windows, before anything else); it is
-        # deleted here when it cannot be renamed.
+        # The earlier build's folder is renamed and removed beside this build (its thousands of
+        # files take seconds to delete on Windows); it is deleted here when it cannot be renamed.
         try:
             stage.rename(stage.with_name(f'{stage.name}{OLD_STAGING}{os.getpid()}-{time.monotonic_ns()}'))
         except OSError:
@@ -418,6 +417,35 @@ def _reset_staging_root(staging_root: str | Path) -> Path:
     remove_old_staging(stage)
     stage.mkdir(parents=True, exist_ok=True)
     return stage
+
+
+def reset_runtime(runtime: str | Path) -> list[Path]:
+    """Empty ``runtime`` (Output\\Runtime) for a new build: everything an earlier build and
+    xLODGen left there goes, so a pack never mixes two builds. The folder is renamed and removed on
+    a thread beside the build (as the staging folder, ``wait_for_removals``); when it cannot be
+    renamed (a file in it open in another program), it is emptied in place. Returns the files
+    that could not be removed (left where they were)."""
+    runtime = Path(runtime)
+    left: list[Path] = []
+    if runtime.exists():
+        try:
+            runtime.rename(runtime.with_name(f'{runtime.name}{OLD_STAGING}{os.getpid()}-{time.monotonic_ns()}'))
+        except OSError:
+            for dirpath, dirnames, filenames in os.walk(runtime, topdown=False):
+                d = Path(dirpath)
+                for name in filenames:
+                    try:
+                        (d / name).unlink()
+                    except OSError:
+                        left.append(d / name)
+                for name in dirnames:
+                    try:
+                        (d / name).rmdir()
+                    except OSError:
+                        pass  # (not empty: a file in it is left)
+    remove_old_staging(runtime)
+    runtime.mkdir(parents=True, exist_ok=True)
+    return left
 
 
 def remove_old_staging(stage: str | Path) -> None:
@@ -451,8 +479,8 @@ def wait_for_removals() -> float:
 
 
 class _Beside:
-    """``fn()`` on a thread of its own from now on (0.2.9.76: the old culled cache's removal while
-    the cache is generated); ``join`` waits for it, gives its result and raises its error."""
+    """``fn()`` on a thread of its own from now on (the old culled cache's removal while the
+    cache is generated); ``join`` waits for it, gives its result and raises its error."""
 
     def __init__(self, fn, name: str):
         self.result = None
@@ -525,13 +553,13 @@ def stage_active_assets(
 
     ``on_culled`` (with ``generate`` and ``cull``) is called with (worldspace, the culled cache's
     folder, the same meshes) as soon as each worldspace's culled cache is final, in order, before
-    the next is culled, so its LOD density can start while they are (the first worldspace's
-    0.2.9.73, the others' 0.2.9.74); ``on_meshes`` still follows as above. Each worldspace's
-    inventory is read then too, on a thread (0.2.9.77).
+    the next is culled, so its LOD density can start while they are; ``on_meshes`` still
+    follows as above. Each worldspace's
+    inventory is read then too, on a thread.
 
     ``on_workers_free`` (optional) is called with no arguments once the generation's and the
     culling's worker processes have ended (or when there were none), before the assets are
-    staged: the bake's can start then (0.2.9.77).
+    staged: the bake's can start then.
 
     ``meter`` (optional, progress.Meter): the progress bar's bands of the generation, the
     culling and the assets (``gen:<world>``, ``cull:<world>``, ``assets``) begin here.
@@ -613,7 +641,7 @@ def stage_active_assets(
         old_culled = None
         if cull is not None:
             # This build's worldspaces' culled files from an earlier build go (others stay), on a
-            # thread while the cache is generated (0.2.9.76: 6,701 files took seconds on Windows).
+            # thread while the cache is generated (thousands of files take seconds on Windows).
             # (Not with the cache to cull in that folder: culling then says so, the files kept.)
             target = Path(cull.target_dir) if cull.target_dir else stage / cull.folder_name
             if not (gid_dir and target.resolve() == Path(gid_dir).resolve()):
@@ -978,13 +1006,6 @@ def read_land(order: _LoadOrder, world: str, parent: str | None = None, use: int
         ps = grassgen.read_load_order(order.names, order.paths, log=lambda m: None, world=parent)
         state = grassgen.child_state(ps, state, use)
     return land_refs(state)
-
-
-def _old_places_name(world: str) -> str:
-    """The text file 0.2.9.78 listed the sealed-space test's places in (sealed_places.txt for
-    the Commonwealth, sealed_places_<editor ID>.txt for another worldspace); a cull removes it,
-    as the places are in the cull report (0.2.9.79)."""
-    return 'sealed_places.txt' if world.lower() == WORLDSPACE.lower() else f'sealed_places_{world}.txt'
 
 
 def cull_report_name(world: str) -> str:
@@ -1904,10 +1925,6 @@ def cull_grass_cache(
                     f"(cell {pl['cell'][0]}, {pl['cell'][1]})" + (f' {where_word} {where}' if where else '')
                 )
         log(f'[cull] the places with their teleport commands: "sealed" in {report_dir / name}')
-    try:  # (0.2.9.78's list of the places; they are in the cull report now)
-        (report_dir / _old_places_name(world)).unlink()
-    except OSError:
-        pass
     # The collision meshes are not part of the build; grass meshes are staged afresh below.
     if hasattr(session, 'drain'):
         session.drain()  # (the built-in reader's comparisons read xEdit's copies first)

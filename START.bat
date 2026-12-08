@@ -98,7 +98,7 @@ if errorlevel 1 goto :install_error
 ".venv\Scripts\python.exe" -m py_compile webui.py fo4grasslod\cli.py fo4grasslod\pipeline.py fo4grasslod\workers.py fo4grasslod\postbuild.py fo4grasslod\tool_paths.py fo4grasslod\texconv.py fo4grasslod\envcheck.py
 if errorlevel 1 goto :install_error
 
-echo [6/6] Looking for 64-bit FO4Edit, xLODGen and texconv ...
+echo [6/6] Looking for FO4Edit, xLODGen and texconv ...
 ".venv\Scripts\python.exe" -m fo4grasslod.tool_paths --settings "webui_settings.json" --app-dir "."
 if errorlevel 1 echo   Automatic tool discovery was skipped; paths can still be selected in the WebUI.
 

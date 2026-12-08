@@ -181,14 +181,16 @@ def test_names_per_worldspace(tmp_path):
     assert (
         naming.atlas_texture()
         == naming.ATLAS_TEXTURE
-        == r'textures\terrain\commonwealth\objects\commonwealth.grass.dds'
+        == r'textures\terrain\commonwealth\objects\Commonwealth.Grass.dds'
     )
-    # xLODGen's object LOD folder, named like its atlas (commonwealth.objects.dds)
+    # xLODGen's object LOD folder (its own atlas: Commonwealth.Objects.dds); the folders are in
+    # lower case, the atlas's name has the editor ID as written
     assert naming.texture_folder() == 'textures\\terrain\\commonwealth\\objects\\'
-    assert naming.shared_normal_texture() == naming.SHARED_NORMAL_TEXTURE == naming.ATLAS_TEXTURE[:-4] + '_n.dds'
-    assert naming.shared_specular_texture() == naming.SHARED_SPECULAR_TEXTURE == naming.ATLAS_TEXTURE[:-4] + '_s.dds'
+    assert naming.world_id() == 'Commonwealth' and naming.world_folder() == 'commonwealth'
+    assert naming.shared_normal_texture() == naming.ATLAS_TEXTURE[:-4] + '_n.dds'
+    assert naming.shared_specular_texture() == naming.ATLAS_TEXTURE[:-4] + '_s.dds'
     assert naming.runtime_texture_path(r'Landscape\Grass\Fern01.nif', 'x').startswith(naming.texture_folder())
-    assert naming.cells_folder() == lodgen.PASSTHRU_MASK
+    assert naming.cells_folder() == 'fo4grasslod\\commonwealth\\cells\\'
     assert lodgen.options_name() == lodgen.OPTIONS_NAME == 'FO4LODGen_Fallout4_Commonwealth_Options.txt'
     assert pipeline.world_options_name('DLC03FarHarbor') == 'FO4LODGen_DLCCoast_DLC03FarHarbor_Options.txt'
     assert pipeline.world_options_name('NukaWorld') == 'FO4LODGen_DLCNukaWorld_NukaWorld_Options.txt'
@@ -198,8 +200,9 @@ def test_names_per_worldspace(tmp_path):
     assert pipeline.build_ba2_name() == 'FO4GrassLOD_Build.ba2'
     assert pipeline.build_ba2_name('NukaWorld') == 'FO4GrassLOD_Build_NukaWorld.ba2'
     naming.use_world('DLC03FarHarbor')
-    assert naming.atlas_texture() == r'textures\terrain\dlc03farharbor\objects\dlc03farharbor.grass.dds'
-    assert naming.shared_normal_texture() == r'textures\terrain\dlc03farharbor\objects\dlc03farharbor.grass_n.dds'
+    assert naming.world_id() == 'DLC03FarHarbor' and naming.world_folder() == 'dlc03farharbor'
+    assert naming.atlas_texture() == r'textures\terrain\dlc03farharbor\objects\DLC03FarHarbor.Grass.dds'
+    assert naming.shared_normal_texture() == r'textures\terrain\dlc03farharbor\objects\DLC03FarHarbor.Grass_n.dds'
     assert naming.proxy_archive_path(CellRef('DLC03FarHarborx0003y0005.gid', -1, 5)) == (
         r'meshes\fo4grasslod\dlc03farharbor\cells\DLC03FarHarborx0003y0005.nif'
     )
@@ -281,6 +284,7 @@ def _two_world_build(tmp_path, monkeypatch, worlds, workers=1, early=False, patc
 
     monkeypatch.setattr(pipeline, 'stage_active_assets', fake_stage)
     out = tmp_path / 'out'
+    kwargs.setdefault('quality', 'medium')
     summary = pipeline.run_full_build('fake.exe', 'fake.pas', gids, out, workers=workers, worlds=worlds, **kwargs)
     return summary, out
 
@@ -304,7 +308,7 @@ def test_a_build_of_two_worldspaces(tmp_path, monkeypatch):
     fh_opts = (gen2 / 'FO4LODGen_DLCCoast_DLC03FarHarbor_Options.txt').read_text(encoding='utf-8').splitlines()
     assert fh_opts[0] == f"Resource={(gen2 / 'FO4GrassLOD_Build_DLC03FarHarbor.ba2').resolve()}"
     assert fh_opts[-1].split('\t')[13] == r'meshes\fo4grasslod\dlc03farharbor\cells\DLC03FarHarborx0003y0005.nif'
-    from fo4grasslod.ba2 import read_ba2
+    from reference_ba2 import read_ba2
 
     entries = dict(read_ba2(gen2 / 'FO4GrassLOD_Build_DLC03FarHarbor.ba2'))
     (name,) = entries
@@ -625,7 +629,7 @@ def test_staging_reads_the_other_worldspaces_alongside(tmp_path, monkeypatch):
     assert along.cull_reports['Coast']['culled'] > 0 and along.cull_reports['Market']['culled'] > 0
     assert along.cull_reports['Commonwealth']['culled'] == 0  # (no box there)
     assert along.timings['cull_worlds'] > 0 and 'cull_worlds_read_waiting' in along.timings
-    # the parts of staging the assets (0.2.9.75), within it; the inventory read once per worldspace
+    # the parts of staging the assets, within it; the inventory read once per worldspace
     parts = [k for k in along.timings if k.startswith('assets_')]
     assert {
         'assets_inventory',
@@ -733,6 +737,49 @@ def test_the_worldspaces_bakes_share_their_workers(tmp_path, monkeypatch):
     ]
 
 
+def test_the_shared_workers_get_tasks_by_affinity_and_work_out_gains_early(tmp_path, monkeypatch):
+    """The workers that several worldspaces' bakes share are a _WorkerSet to each bake: a free
+    worker takes the renders of the model it holds (_Affinity) and works out gains while the
+    workers are free (_SpareCalibrations), as with one worldspace; and the output is that of one
+    worker."""
+    from fo4grasslod import visual
+
+    affinities, spares = [], []
+
+    class Affinity(pipeline._Affinity):
+        def __init__(self, workers):
+            affinities.append(workers)
+            super().__init__(workers)
+
+    class Spare(pipeline._SpareCalibrations):
+        def __init__(self, pool, *args):
+            spares.append(type(pool).__name__)
+            super().__init__(pool, *args)
+
+    monkeypatch.setattr(pipeline, '_Affinity', Affinity)
+    monkeypatch.setattr(pipeline, '_SpareCalibrations', Spare)
+    monkeypatch.setattr(pipeline, 'choose_texture_worker_count', _two_workers(pipeline.choose_texture_worker_count))
+    worlds = ('Commonwealth', 'DLC03FarHarbor')
+    look = visual.VisualSettings()
+    assert look.brightness_reference == 'calibrated' and look.build_atlas
+    _two, out2 = _two_world_build(tmp_path / 'two', monkeypatch, worlds, workers=2, visual=look)
+    assert spares == ['_KeptPool', '_KeptPool']  # (one a worldspace)
+    assert affinities and set(affinities) == {2}
+    assert len(affinities) >= 2 * 2  # (every stage of both bakes: the renders and the textures)
+    affinities.clear()
+    spares.clear()
+    _one, out1 = _two_world_build(tmp_path / 'one', monkeypatch, worlds, visual=look)
+    assert spares == [] and affinities == []
+
+    def files(root):
+        return {
+            p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file() and p.suffix in ('.dds', '.ba2')
+        }
+
+    assert files(out2 / 'Runtime') == files(out1 / 'Runtime')
+    assert files(out2 / '_generation') == files(out1 / '_generation')
+
+
 def _two_workers(choose):
     """choose_texture_worker_count, with two workers whatever the machine (the shared pool
     is only used with more than one)."""
@@ -746,7 +793,7 @@ def _two_workers(choose):
 
 
 def test_each_worldspaces_lod_density_starts_early_one_at_a_time(tmp_path, monkeypatch):
-    """Every worldspace's LOD density starts before its bake (0.2.9.74: after the first, they
+    """Every worldspace's LOD density starts before its bake (after the first, they
     started with their bakes, which waited for them), one at a time: each once the one before has
     counted. Each bake takes its run over, and the output is that of runs started by the bakes."""
     import time
@@ -770,7 +817,7 @@ def test_each_worldspaces_lod_density_starts_early_one_at_a_time(tmp_path, monke
 
     monkeypatch.setattr(pipeline, 'thin_cache', thin)
     worlds = ('Commonwealth', 'DLC03FarHarbor')
-    early, out1 = _two_world_build(tmp_path / 'early', monkeypatch, worlds, visual=visual.shipped(), early=True)
+    early, out1 = _two_world_build(tmp_path / 'early', monkeypatch, worlds, visual=visual.VisualSettings(), early=True)
     assert events == [
         ('start', 'Commonwealth'),
         ('counted', 'Commonwealth'),
@@ -778,7 +825,7 @@ def test_each_worldspaces_lod_density_starts_early_one_at_a_time(tmp_path, monke
         ('counted', 'DLC03FarHarbor'),
     ]
     assert [e['timings']['lod_density_early'] for e in early.worldspaces] == [1.0, 1.0]
-    late, out2 = _two_world_build(tmp_path / 'late', monkeypatch, worlds, visual=visual.shipped())
+    late, out2 = _two_world_build(tmp_path / 'late', monkeypatch, worlds, visual=visual.VisualSettings())
     assert [e['timings']['lod_density_early'] for e in late.worldspaces] == [0.0, 0.0]
 
     def files(root):
@@ -797,7 +844,7 @@ def test_each_worldspaces_lod_density_starts_early_one_at_a_time(tmp_path, monke
 
 def test_with_generation_and_culling_each_lod_density_starts_when_its_worldspace_is_culled(tmp_path, monkeypatch):
     """With generation and culling, staging tells the build each worldspace as soon as it is
-    culled, and that worldspace's LOD density starts (0.2.9.74: after the first, with its bake);
+    culled, and that worldspace's LOD density starts (after the first, with its bake);
     the bakes take the runs over, and the output is that of a build that did not start them."""
     from fo4grasslod import visual
 
@@ -810,7 +857,7 @@ def test_with_generation_and_culling_each_lod_density_starts_when_its_worldspace
 
     monkeypatch.setattr(pipeline, 'start_lod_density_early', start)
     worlds = ('Commonwealth', 'DLC03FarHarbor')
-    kw = {'visual': visual.shipped()}
+    kw = {'visual': visual.VisualSettings()}
     culled, out1 = _two_world_build(tmp_path / 'culled', monkeypatch, worlds, generate_gid=True, cull_grass=True, **kw)
     assert started == ['Commonwealth', 'DLC03FarHarbor']
     assert [e['timings']['lod_density_early'] for e in culled.worldspaces] == [1.0, 1.0]
@@ -824,8 +871,7 @@ def test_with_generation_and_culling_each_lod_density_starts_when_its_worldspace
 
 def test_the_compare_views_patches_are_written_beside_the_bake(tmp_path, monkeypatch):
     """The Compare view's patches are written on a thread of their own, in their order, beside
-    the bake (0.2.9.75: before the variant plan and again after the bake, on the bake's path: about
-    0.5 s each in your builds). Each worldspace's are written before the next one's, and the
+    the bake (not on the bake's path: about 0.5 s each in your builds). Each worldspace's are written before the next one's, and the
     build ends with them written."""
     import threading
     import time
@@ -842,7 +888,7 @@ def test_the_compare_views_patches_are_written_beside_the_bake(tmp_path, monkeyp
 
     monkeypatch.setattr(pipeline, '_write_viewer_patches', slow)
     worlds = ('Commonwealth', 'DLC03FarHarbor')
-    summary, out = _two_world_build(tmp_path, monkeypatch, worlds, visual=visual.shipped(), patches=True)
+    summary, out = _two_world_build(tmp_path, monkeypatch, worlds, visual=visual.VisualSettings(), patches=True)
     assert [c[0] for c in calls] == ['Commonwealth', 'Commonwealth', 'DLC03FarHarbor', 'DLC03FarHarbor']
     assert all(c[1].startswith('viewer-patches') for c in calls)
     assert [c[2] for c in calls] == [True, False, True, False]  # (then with the plan's counts)

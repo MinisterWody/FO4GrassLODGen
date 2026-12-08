@@ -31,39 +31,66 @@ def test_discovery_prefers_64_bit_tools_and_xlodgen_texconv(tmp_path: Path):
     assert texconv_for_xlodgen(xlod) == tex.resolve()
 
 
-def test_discovery_upgrades_old_32_bit_saved_paths(tmp_path: Path):
+def test_a_saved_32_bit_path_is_kept_as_chosen(tmp_path: Path):
     app = tmp_path / 'app'
     app.mkdir()
     fo4_32 = touch(app / 'FO4Edit.exe')
-    fo4_64 = touch(app / 'FO4Edit64.exe')
-    xlod_32 = touch(app / 'xLODGen.exe')
-    xlod_64 = touch(app / 'xLODGenx64.exe')
-    tex_32 = touch(app / 'Texconv.exe')
-    tex_64 = touch(app / 'Texconvx64.exe')
-
-    found = discover_tool_paths(
-        app,
-        {
-            'fo4edit': str(fo4_32),
-            'xlodgen': str(xlod_32),
-            'texconv': str(tex_32),
-        },
-    )
-    assert Path(found['fo4edit']) == fo4_64.resolve()
-    assert Path(found['xlodgen']) == xlod_64.resolve()
-    assert Path(found['texconv']) == tex_64.resolve()
+    touch(app / 'FO4Edit64.exe')
+    found = discover_tool_paths(app, {'fo4edit': str(fo4_32)})
+    assert Path(found['fo4edit']) == fo4_32.resolve()
 
 
-def test_discovery_ignores_32_bit_only_tools(tmp_path: Path):
+@pytest.fixture
+def no_tool_env(monkeypatch):
+    for name in ('FO4EDIT_PATH', 'XEDIT_PATH', 'XLODGEN_PATH', 'FO4LODGEN_PATH', 'TEXCONV_PATH'):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.mark.parametrize('name', ['FO4Edit.exe', 'xFOEdit.exe', 'xEdit.exe'])
+def test_a_32_bit_xedit_is_taken_when_there_is_no_64_bit_one(tmp_path: Path, no_tool_env, name):
     app = tmp_path / 'app'
     app.mkdir()
-    touch(app / 'FO4Edit.exe')
+    fo4_32 = touch(app / name)
     touch(app / 'xLODGen.exe')
     touch(app / 'Texconv.exe')
     found = discover_tool_paths(app)
-    assert 'fo4edit' not in found
+    assert Path(found['fo4edit']) == fo4_32.resolve()
+    # xLODGen and texconv are still found by their 64-bit names only
     assert 'xlodgen' not in found
     assert 'texconv' not in found
+
+
+@pytest.mark.parametrize('name', ['FO4Edit64.exe', 'xFOEdit64.exe', 'xEdit64.exe'])
+def test_a_64_bit_xedit_anywhere_wins_over_a_32_bit_one_found_first(tmp_path: Path, no_tool_env, monkeypatch, name):
+    # The app folder is scanned before its parent, and the environment variable before both.
+    app = tmp_path / 'Tools' / 'FO4GrassLODGen'
+    app.mkdir(parents=True)
+    touch(app / 'FO4Edit.exe')
+    monkeypatch.setenv('XEDIT_PATH', str(touch(tmp_path / 'elsewhere' / 'xEdit.exe')))
+    fo4 = touch(tmp_path / 'Tools' / 'xEdit' / name)
+    found = discover_tool_paths(app)
+    assert Path(found['fo4edit']) == fo4.resolve()
+
+
+def test_the_first_32_bit_xedit_in_discovery_order_is_kept(tmp_path: Path, no_tool_env, monkeypatch):
+    app = tmp_path / 'Tools' / 'FO4GrassLODGen'
+    app.mkdir(parents=True)
+    touch(tmp_path / 'Tools' / 'xEdit' / 'FO4Edit.exe')
+    chosen = touch(tmp_path / 'env' / 'xFOEdit.exe')
+    monkeypatch.setenv('FO4EDIT_PATH', str(chosen))
+    assert Path(discover_tool_paths(app)['fo4edit']) == chosen.resolve()
+
+
+def test_discovery_reports_a_32_bit_xedit(tmp_path: Path, no_tool_env, capsys):
+    from fo4grasslod import tool_paths
+
+    app = tmp_path / 'app'
+    app.mkdir()
+    fo4_32 = touch(app / 'FO4Edit.exe')
+    settings = app / 'webui_settings.json'
+    assert tool_paths.main(['--settings', str(settings), '--app-dir', str(app)]) == 0
+    assert f'  fo4edit: {fo4_32.resolve()} (32-bit)' in capsys.readouterr().out
+    assert json.loads(settings.read_text(encoding='utf-8'))['fo4edit'] == str(fo4_32.resolve())
 
 
 def test_discovery_preserves_explicit_texconv_disable(tmp_path: Path):
@@ -239,7 +266,7 @@ def test_webui_browse_initial_directories_and_manual_texconv(tmp_path, monkeypat
 
 def test_webui_reads_the_build_output_as_utf8(tmp_path, monkeypatch):
     """The build writes its output in UTF-8, as the WebUI reads it, whatever the default of the
-    environment (0.2.9.71). Python 3.11 to 3.14 on Windows write a pipe in the ANSI code page;
+    environment. Python 3.11 to 3.14 on Windows write a pipe in the ANSI code page;
     PYTHONIOENCODING=cp1250 stands in for that here. Before, 'Łódź' came out garbled and a
     character outside the code page ('東京') stopped the build. The pipe is closed after."""
     import sys

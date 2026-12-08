@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from fo4grasslod.naming import SHARED_NORMAL_TEXTURE
+from fo4grasslod.naming import ATLAS_TEXTURE
 from PIL import Image
 
 from fo4grasslod.canvas_opt import BASE_SIZES
@@ -25,7 +25,9 @@ import fo4grasslod.pipeline as pipeline
 from fo4grasslod.pipeline import bake_runtime_textures, build_commonwealth
 from fo4grasslod.source_nif import SourceMesh
 from fo4grasslod.staging import StagedAssets
-from fo4grasslod.visual import VisualSettings
+import plain_look
+
+SHARED_NORMAL_TEXTURE = ATLAS_TEXTURE[:-4] + '_n.dds'
 
 MODEL = r'landscape\grass\synthetictuft01.nif'
 MATERIAL = r'materials\fake\tuft.bgsm'
@@ -133,8 +135,6 @@ def _files(runtime: Path, view):
 
 
 def _shared_normal(runtime: Path) -> Path:
-    from fo4grasslod.naming import SHARED_NORMAL_TEXTURE
-
     return runtime / Path(*SHARED_NORMAL_TEXTURE.split('\\'))
 
 
@@ -160,7 +160,7 @@ def _write_gid(path: Path, model: str, count: int, *, seed=1):
 
 def test_single_view_writes_one_texture_set_within_the_texel_range(tmp_path):
     staged = _stage(tmp_path / 'stage')
-    cards, bakes = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1)
+    cards, bakes = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, quality='medium')
     card, bake = cards[MODEL], bakes[MODEL]
     assert len(bake.views) == 1 and bake.views[0].view == 'Y'  # the wider side is rendered
     assert card.secondary_position_uv is None and not card.separate_arm_textures
@@ -195,21 +195,6 @@ def test_orthogonal_views_get_their_own_textures_and_canvases(tmp_path):
     assert [v.texture for v in bake.views] == [runtime_texture_path(MODEL, 'y'), runtime_texture_path(MODEL, 'x')]
 
 
-def test_switching_view_mode_removes_only_this_models_other_mode_textures(tmp_path):
-    staged = _stage(tmp_path / 'stage')
-    rt = tmp_path / 'rt'
-    bake_runtime_textures(staged, tmp_path / 'stage', rt, workers=1)
-    unrelated = _files(rt, None)[0].with_name('someone_elses_texture.dds')
-    unrelated.write_bytes(b'keep me')
-    bake_runtime_textures(staged, tmp_path / 'stage', rt, workers=1, quality='high')
-    assert not any(q.exists() for q in _files(rt, None))
-    assert all(q.exists() for v in ('y', 'x') for q in _files(rt, v))
-    assert unrelated.read_bytes() == b'keep me'
-    bake_runtime_textures(staged, tmp_path / 'stage', rt, workers=1)
-    assert all(q.exists() for q in _files(rt, None))
-    assert not any(q.exists() for v in ('y', 'x') for q in _files(rt, v))
-
-
 @pytest.mark.parametrize('base', BASE_SIZES)
 def test_every_base_size_stays_in_its_texel_range(tmp_path, base):
     staged = _stage(tmp_path / 'stage')
@@ -242,20 +227,22 @@ def test_view_raster_grows_with_the_canvas_long_side(tmp_path, monkeypatch):
 def test_unknown_base_size_is_rejected(tmp_path):
     staged = _stage(tmp_path / 'stage')
     with pytest.raises(ValueError):
-        bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, base_size=48)
+        bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, quality='medium', base_size=48)
 
 
 def test_triangle_allowance_range_is_enforced(tmp_path):
     staged = _stage(tmp_path / 'stage')
     with pytest.raises(ValueError):
-        bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, triangle_allowance=5.01)
+        bake_runtime_textures(
+            staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, quality='medium', triangle_allowance=5.01
+        )
 
 
 def test_adaptive_geometry_changes_the_card_but_not_the_textures(tmp_path):
     staged = _stage(tmp_path / 'stage')
     # Card trim off: with it, a card may erase stray texels, and triangles erase the edge
     # texels they read from outside at the mip levels (test_card_trim.py).
-    plain = VisualSettings(billboard_variants=1.0, card_trim='off')
+    plain = plain_look.plain(billboard_variants=1.0, card_trim='off')
     on, _ = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'on', workers=1, quality='high', visual=plain)
     off, _ = bake_runtime_textures(
         staged,
@@ -280,7 +267,7 @@ def test_adaptive_geometry_changes_the_card_but_not_the_textures(tmp_path):
 
 def test_boxy_silhouette_stays_a_quad_with_adaptive_geometry(tmp_path):
     staged = _stage(tmp_path / 'stage', tapered=False)
-    cards, _ = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1)
+    cards, _ = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, quality='medium')
     assert cards[MODEL].topology == 'quad' and len(cards[MODEL].position_uv) == 4
 
 
@@ -357,7 +344,7 @@ def test_orthogonal_card_builds_one_shape_per_arm_with_its_own_texture(tmp_path)
 
 def test_single_view_card_keeps_both_arms_in_one_shape(tmp_path):
     staged = _stage(tmp_path / 'stage')
-    cards, _ = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1)
+    cards, _ = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, quality='medium')
     gid = tmp_path / 'Commonwealthx0000y0000.gid'
     _write_gid(gid, MODEL, 300)
     proxy = build_proxy(read_gid(gid), cards)
@@ -437,7 +424,7 @@ def test_webui_base_size_setting():
     spec.loader.exec_module(webui)
     assert webui._base_size({}, strict=True) == 64
     assert webui._base_size({'base_size': '128'}, strict=True) == 128
-    # the size tier of settings saved by 0.2.8.10 and before is no longer read (0.2.9.71)
+    # a key the settings do not have is not read
     assert webui._base_size({'texture_quality': 'high'}, strict=True) == 64
     assert webui._base_size({'base_size': 48}, strict=False) == 64
     with pytest.raises(ValueError):

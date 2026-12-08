@@ -17,7 +17,7 @@ REFERENCE_ANCHOR_OFFSET = CELL_SIZE * 0.5
 # Position UVs are normalized over the full source-model projection:
 #   u=0..1 maps source horizontal min..max
 #   v=0..1 maps source Z max..min (image/top-down V convention)
-# The default polygon reproduces the legacy rectangular card, ordered
+# The default polygon is the plain rectangular card (Adaptive geometry off), ordered
 # bottom-left, bottom-right, top-right, top-left.
 _DEFAULT_POSITION_UV = ((0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0))
 _DEFAULT_TEXTURE_UV = _DEFAULT_POSITION_UV
@@ -48,7 +48,7 @@ class CardSpec:
     center_x: float = 0.0
     center_y: float = 0.0
     # Adaptive cards may give each crossed arm its true source-axis width.
-    # None retains legacy behavior: both arms use ``width``.
+    # None (rectangular cards): both arms use ``width``.
     width_x: float | None = None
     width_y: float | None = None
     # Primary arm polygon. Three points = one triangle; four = two triangles.
@@ -75,7 +75,7 @@ class CardSpec:
     normal_field: MacroNormalField | None = None
     secondary_normal_field: MacroNormalField | None = None
     # Terrain shading (terrain.py): when set, every plane gets grey vertex colours from
-    # the cache's blade brightness. None = no vertex colours (the pre-0.2.9.18 proxies).
+    # the cache's blade brightness. None = no vertex colours.
     terrain: TerrainBrightness | None = None
     # Billboard variants (variants.py): per plane in build order, texture UV -> atlas UV as
     # (scale_u, scale_v, offset_u, offset_v). Empty = the texture holds this card alone.
@@ -521,7 +521,7 @@ def _plane_local(card: CardSpec, plane: _Plane) -> tuple[np.ndarray, np.ndarray,
     Rust proxies are given these).
 
     Position UVs address the projected bounds of the plane's view, so cropped and irregular card
-    edges land where the view saw them. Legacy CardSpecs store width/center only; adaptive ones
+    edges land where the view saw them. Rectangular CardSpecs store width/center only; adaptive ones
     add the true X/Y widths. Uniform grass scaling applies about the authored source origin.
     Non-uniform scaling keeps horizontal coordinates unchanged and changes only height/Z."""
     n = len(plane.pos)

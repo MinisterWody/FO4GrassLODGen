@@ -1,5 +1,5 @@
 //! LOD density's write of the LOD's copy of the grass cache: `thinning.thin_cache`'s `write`
-//! of every file, on threads (0.2.9.74). In Python it held the GIL for most of each file
+//! of every file, on threads. In Python it held the GIL for most of each file
 //! (`gid.read_gid_raw`, `gid.filter_block` per block, `gid.encode_gid_raw`), which slowed the
 //! main thread's asset staging it runs alongside; called through ctypes, this runs without it.
 //!

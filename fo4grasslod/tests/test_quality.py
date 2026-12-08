@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from fo4grasslod.naming import SHARED_NORMAL_TEXTURE
+from fo4grasslod.naming import ATLAS_TEXTURE
 from PIL import Image
 
 import fo4grasslod.pipeline as pipeline
@@ -41,6 +41,8 @@ from fo4grasslod.staging import StagedAssets
 
 from test_pipeline_bake import MODEL, _stage, _write_gid, small_view_raster  # noqa: F401  (autouse fixture)
 
+SHARED_NORMAL_TEXTURE = ATLAS_TEXTURE[:-4] + '_n.dds'
+
 SCENE = r'landscape\grass\asymmetricclump01.nif'
 SCENE_MATERIAL = r'materials\fake\clump.bgsm'
 EXPECTED = {'low': (1, 1), 'medium': (1, 2), 'high': (2, 2), 'ultra': (4, 4)}
@@ -55,7 +57,7 @@ def _squash(text):
 
 
 def test_quality_definitions_match_the_requested_setting():
-    assert QUALITIES == ('low', 'medium', 'high', 'ultra') and DEFAULT_QUALITY == 'medium'
+    assert QUALITIES == ('low', 'medium', 'high', 'ultra') and DEFAULT_QUALITY == 'high'
     assert [QUALITY_LABELS[q] for q in QUALITIES] == [
         'Low - 1 texture, 1 side mesh',
         'Medium - 1 texture, 2 side mesh',
@@ -74,10 +76,10 @@ def test_quality_names_and_the_old_switch():
     for bad in ('', None, 'max', 2):
         with pytest.raises(ValueError):
             normalize_quality(bad)
-    assert resolve_quality() == 'medium'
+    assert resolve_quality() == 'high'
     assert resolve_quality('low') == 'low' and resolve_quality('High') == 'high'
     with pytest.raises(TypeError):
-        resolve_quality('high', True)  # the pre-0.2.9.4 switch is gone
+        resolve_quality('high', True)  # (one argument)
 
 
 def test_view_frames_are_right_handed_and_the_diagonals_are_the_axis_pair_turned_45_degrees():
@@ -345,29 +347,25 @@ def test_each_quality_writes_its_texture_sets_and_bakes_like_the_others(tmp_path
         assert cards[MODEL].secondary_texture_uv == high[MODEL].secondary_texture_uv
     if quality in ('low', 'medium'):
         assert views == ['y']  # the synthetic tuft is wider in X
-        medium, _ = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'medium', workers=1)
+        medium, _ = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'medium', workers=1, quality='medium')
         assert (cards[MODEL].position_uv, cards[MODEL].texture_uv) == (
             medium[MODEL].position_uv,
             medium[MODEL].texture_uv,
         )
 
 
-def test_switching_quality_leaves_exactly_the_current_textures(tmp_path):
+def test_each_quality_writes_exactly_its_textures(tmp_path):
     staged = _stage(tmp_path / 'stage')
-    rt = tmp_path / 'rt'
-    keep = rt / 'textures' / 'terrain' / 'commonwealth' / 'objects' / 'someone_elses_texture_d1.dds'
-    keep.parent.mkdir(parents=True)
-    keep.write_bytes(b'keep me')
     expected = {'low': [None], 'medium': [None], 'high': ['y', 'x'], 'ultra': ['y', 'x', 'd1', 'd2']}
-    for quality in ('ultra', 'low', 'high', 'ultra', 'medium', 'high', 'low'):
+    for quality, names in expected.items():
+        rt = tmp_path / quality
         bake_runtime_textures(staged, tmp_path / 'stage', rt, workers=1, quality=quality)
         want = set()
-        for n in expected[quality]:
+        for n in names:
             d = runtime_texture_path(MODEL, n).split('\\')[-1]
             want |= {d, d[:-4] + '_s.dds'}
-        want.add('commonwealth.grass_n.dds')  # the one shared normal map
-        assert {p.name for p in rt.rglob('*.dds')} - {keep.name} == want, quality
-    assert keep.read_bytes() == b'keep me'
+        want.add('Commonwealth.Grass_n.dds')  # the one shared normal map
+        assert {p.name for p in rt.rglob('*.dds')} == want, quality
 
 
 def test_ultra_is_deterministic_and_independent_of_worker_count(tmp_path):
@@ -610,13 +608,13 @@ def _cli_kwargs(monkeypatch, tmp_path, argv):
 
 def test_cli_quality_option_and_the_old_switch(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv('FO4GRASSLOD_SKIP_GENERATION', '[]')
-    assert _cli_kwargs(monkeypatch, tmp_path, [])['quality'] == 'high'  # 0.2.9.31
+    assert _cli_kwargs(monkeypatch, tmp_path, [])['quality'] == 'high'
     for q in QUALITIES:
         assert _cli_kwargs(monkeypatch, tmp_path, ['--quality', q])['quality'] == q
     capsys.readouterr()
     _cli_kwargs(monkeypatch, tmp_path, ['--quality', 'ultra'])
     assert 'Quality: Ultra - 4 textures, 4 side mesh' in capsys.readouterr().out
-    # The pre-0.2.9.4 flag was removed.
+    # not a quality, not a flag
     for argv in (['--quality', 'max'], ['--orthogonal-views']):
         with pytest.raises(SystemExit):
             _cli_kwargs(monkeypatch, tmp_path, argv)
@@ -647,19 +645,18 @@ def test_webui_quality_dropdown_settings_and_command(tmp_path, monkeypatch):
 
     assert webui._quality({}, strict=True) == 'high'
     assert webui._quality({'quality': 'Ultra'}, strict=True) == 'ultra'
-    # The switch of settings saved by 0.2.9.3 or older is no longer read.
+    # a key the settings do not have is not read
     assert webui._quality({'orthogonal_views': True}, strict=True) == 'high'
     assert webui._quality({'quality': 'low', 'orthogonal_views': True}, strict=True) == 'low'
     assert webui._quality({'quality': 'max'}, strict=False) == 'high'
     with pytest.raises(ValueError):
         webui._quality({'quality': 'max'}, strict=True)
 
-    # Old settings file: the old keys are dropped, and the old size tier is no longer read (0.2.9.71).
+    # keys the settings do not have are not read
     monkeypatch.setattr(webui, 'discover_tool_paths', lambda _app, data: {})
     webui.SETTINGS_FILE.write_text('{"orthogonal_views": true, "texture_quality": "high"}', encoding='utf-8')
     loaded = webui._load_settings()
     assert loaded['quality'] == 'high' and loaded['base_size'] == 64
-    assert 'orthogonal_views' not in loaded and 'texture_quality' not in loaded
     webui._save_settings({'quality': 'ultra', 'orthogonal_views': True})
     import json
 

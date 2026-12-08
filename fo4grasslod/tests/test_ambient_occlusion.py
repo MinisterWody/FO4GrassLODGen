@@ -7,10 +7,10 @@ import pytest
 from fo4grasslod import ao, shading, viewerdata, visual
 from fo4grasslod.billboard import rasterize_material_maps
 from fo4grasslod.variants import rotate_mesh
-from fo4grasslod.visual import VisualSettings
 
 from test_pipeline_bake import MATERIAL, MODEL, _stage, small_view_raster  # noqa: F401  (autouse fixture)
-from test_texture_look import _build, _same, _staged, compressed  # noqa: F401  (fixture)
+from test_texture_look import _build, _look, _same, _staged, compressed  # noqa: F401  (fixture)
+import plain_look
 
 
 def test_sky_directions_cover_the_upper_half_evenly():
@@ -86,11 +86,11 @@ def _linear(x):
 
 def test_a_build_with_ambient_occlusion(tmp_path, compressed):  # noqa: F811
     staged = _staged(tmp_path / 'stage')
-    off = VisualSettings(billboard_variants=2.0)
+    off = plain_look.plain(billboard_variants=2.0)
     _build(tmp_path, 'off', staged, off)
     plain = {k: v for k, v in compressed.items()}
     compressed.clear()
-    on = VisualSettings(billboard_variants=2.0, ambient_occlusion=80.0)
+    on = plain_look.plain(billboard_variants=2.0, ambient_occlusion=80.0)
     _build(tmp_path, 'on', staged, on, viewer=False)
     assert set(compressed) == set(plain)
     for name, levels in compressed.items():
@@ -110,16 +110,16 @@ def test_a_build_with_ambient_occlusion(tmp_path, compressed):  # noqa: F811
 
         assert mean(b, foot) < mean(a, foot) and mean(b, top) > mean(a, top)
         # The preview makes this texture from the build without AO: it has the bake either way.
-        again = viewerdata.rebake_diffuse(tmp_path / 'off' / 'pv', name, viewerdata.TextureLook(ambient_occlusion=80.0))
+        again = viewerdata.rebake_diffuse(tmp_path / 'off' / 'pv', name, _look(on))
         _same(again, levels)
     with np.load(viewerdata.look_path(tmp_path / 'off' / 'pv', next(iter(plain)))) as src:
         assert src['occlusion'].shape == src['alpha'].shape and src['occlusion'].min() < 250
 
 
 def test_settings():
-    assert VisualSettings().ambient_occlusion == 0.0
+    assert visual.VisualSettings().ambient_occlusion == 100.0  # (a new build's)
     assert visual.from_mapping({'ambient_occlusion': '45'}, strict=True).ambient_occlusion == 45.0
     with pytest.raises(ValueError):
         visual.from_mapping({'ambient_occlusion': 120}, strict=True)
-    assert viewerdata.look(VisualSettings(ambient_occlusion=30.0))['ambient_occlusion'] == 30.0
-    assert '--ambient-occlusion' in visual.cli_arguments(VisualSettings())
+    assert viewerdata.look(plain_look.plain(ambient_occlusion=30.0))['ambient_occlusion'] == 30.0
+    assert '--ambient-occlusion' in visual.cli_arguments(plain_look.plain())

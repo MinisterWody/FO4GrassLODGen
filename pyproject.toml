@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fo4grasslodgen"
-version = "0.2.9.93"
+version = "0.3.6"
 description = "Fallout 4 GID to object-LOD grass build-resource generator"
 requires-python = ">=3.11"
 dependencies = ["numpy>=2.0", "Pillow>=12.0"]

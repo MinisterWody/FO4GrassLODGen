@@ -41,7 +41,6 @@ HAVOK_TO_GAME = 69.99125
 MAX_DEPTH = 16
 # The low seven bits of collisionFilterInfo are the collision layer (COLL record index).
 LAYER_MASK = 0x7F
-MOTION_STATIC = 0x7FFFFFFF
 
 
 class HknpError(ValueError):

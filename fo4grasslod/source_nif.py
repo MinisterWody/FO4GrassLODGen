@@ -19,15 +19,13 @@ class SourceMesh:
     bounds_max: np.ndarray
     card: CardSpec
     uvs: np.ndarray
-    # Keep the original positional field order stable for callers/tests.
     material_path: str
     direct_diffuse: str
     uv_offset: tuple[float, float]
     uv_scale: tuple[float, float]
     clamp_mode: int
     nif_alpha_threshold: int | None
-    # Lighting inputs added by the material-bake path. Real NIF reads always
-    # populate these; defaults keep older synthetic callers source-compatible.
+    # Lighting inputs: a NIF read always fills them in; a mesh made without them has none.
     normals: np.ndarray | None = None
     tangents: np.ndarray | None = None
     bitangents: np.ndarray | None = None

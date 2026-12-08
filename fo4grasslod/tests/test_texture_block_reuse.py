@@ -1,7 +1,7 @@
 """The faster row plan, the atlas's block reuse and the BC7 check's smaller rounds;
 every texture's distinct blocks go to texconv once.
 
-- ``variants.plan_row``: the same layouts, orders and counts as 0.2.9.47's code (kept here).
+- ``variants.plan_row``: the same layouts, orders and counts as the reference code kept here.
 - ``bcreuse``: the atlas's base level is assembled from blocks texconv already compressed into
   the models' own files; a texture's repeated blocks, and those of the BC7 check's round before,
   are not given to texconv again; every Rust code setting writes the same files.
@@ -20,11 +20,13 @@ import numpy as np
 import pytest
 
 from fo4grasslod import atlas, bcreuse, dds, rust, texconv, variants
-from fo4grasslod.naming import ATLAS_TEXTURE, SHARED_NORMAL_TEXTURE
+from fo4grasslod.naming import ATLAS_TEXTURE
 from fo4grasslod.pipeline import bake_runtime_textures
-from fo4grasslod.visual import VisualSettings
 from test_atlas import _two_models
 from test_grasscull import scene  # noqa: F401  (fixture)
+from plain_look import plain
+
+SHARED_NORMAL_TEXTURE = ATLAS_TEXTURE[:-4] + '_n.dds'
 
 pytestmark = pytest.mark.skipif(rust.load() is None, reason='the Rust library is not built here')
 STANDIN = pytest.mark.skipif(sys.platform == 'win32', reason='the stand-in is a Python script, not an .exe')
@@ -114,7 +116,7 @@ def test_row_plan_is_the_old_one():
 
 
 def test_order_tables_cover_every_order():
-    for n in range(2, variants.MAX_VARIANTS + 1):
+    for n in range(2, variants.EXHAUSTIVE_TILES + 1):
         orders, at = variants._order_tables(n)
         assert orders.shape == (math.factorial(n), n) and at.shape == (len(orders), n * (n - 1))
         assert at.dtype == np.int16 and int(at.max()) < n * n * (2 * n - 1)
@@ -226,7 +228,7 @@ def test_reuse_gives_the_whole_texture(monkeypatch, mode, channels):
     mips = _chain(level)
     rust.configure(mode)
     rust.parity_reset()
-    got = dds._encode_reusing(mips, 'bc7' if channels == 4 else 'bc5', reuse)
+    got = dds._encode_reusing(mips, 'bc7' if channels == 4 else 'bc5', [reuse])
     assert got == [_encode(lv) for lv in mips]
     t = rust.parity()[dds.REUSE_PART]
     assert t['calls'] == 1 and t['same' if mode == 'check' else 'used'] == 1
@@ -249,13 +251,13 @@ def test_reuse_falls_back_when_texconv_gives_other_bytes(monkeypatch):
     mips = _chain(level)
     rust.configure('on')
     rust.parity_reset()
-    got = dds._encode_reusing(mips, 'bc7', reuse)
+    got = dds._encode_reusing(mips, 'bc7', [reuse])
     assert got == [_encode(lv) for lv in mips]
     t = rust.parity()[dds.REUSE_PART]
     assert t['python'] == 1 and 'other bytes' in t['reason']
     rust.configure('check')
     rust.parity_reset()
-    dds._encode_reusing(mips, 'bc7', reuse)
+    dds._encode_reusing(mips, 'bc7', [reuse])
     t = rust.parity()[dds.REUSE_PART]
     assert t['different'] == 1 and 'reused' in t['first_difference']
     rust.parity_reset()  # (the conftest check: this difference was made on purpose)
@@ -298,7 +300,7 @@ def _atlas_bake(tmp_path, monkeypatch, name, mode, lift, **look):
             workers=1,
             quality='high',
             base_size=32,
-            visual=VisualSettings(build_atlas=True, card_trim='strong', billboard_variants=2.0, **look),
+            visual=plain(build_atlas=True, card_trim='strong', billboard_variants=2.0, **look),
             preview_root=tmp_path / name / 'pv',
             atlas_info=info,
         )
@@ -350,8 +352,8 @@ def test_erased_texels_are_kept_for_the_normal_reuse(tmp_path, monkeypatch):
 @STANDIN
 def test_bc7_check_writes_no_specular_with_the_shared_map(tmp_path, monkeypatch):
     _info, files, _part, pv = _atlas_bake(tmp_path, monkeypatch, 'shared', 'check', 24, lod_specular=0.0)
-    assert not list(pv.rglob('*_s.dds'))  # (before 0.2.9.48: one for every texture compressed again)
-    assert any(p.name == 'commonwealth.grass_s.dds' for p in files if not isinstance(p, tuple))  # the shared map
+    assert not list(pv.rglob('*_s.dds'))  # (none for a texture compressed again)
+    assert any(p.name == 'Commonwealth.Grass_s.dds' for p in files if not isinstance(p, tuple))  # the shared map
     rust.configure(rust.DEFAULT_MODE)
     rust.parity_reset()
 

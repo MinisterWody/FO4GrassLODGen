@@ -23,9 +23,9 @@ from fo4grasslod.canvas_opt import (
 )
 from fo4grasslod.dds import dds_layout, decode_dds_level, mip_chain
 from fo4grasslod.pipeline import bake_runtime_textures
-from fo4grasslod.visual import VisualSettings
 from test_pipeline_bake import MODEL, _stage, _tuft_texture, small_view_raster  # noqa: F401  (autouse fixture)
 from fo4grasslod import rust
+from plain_look import plain
 
 
 def _mapping(w, h):
@@ -318,7 +318,7 @@ def _levels(path):
 def _bake(tmp_path, name, staged, **look):
     rt = tmp_path / name
     cards, bakes = bake_runtime_textures(
-        staged, tmp_path / 'stage', rt, workers=1, quality='high', visual=VisualSettings(**look)
+        staged, tmp_path / 'stage', rt, workers=1, quality='high', visual=plain(**look)
     )
     return rt, cards[MODEL], bakes[MODEL]
 
@@ -364,7 +364,7 @@ def _texel_inside(poly, h, w):
 
 def test_quads_keep_their_grass_at_every_mip_level(tmp_path):
     # A boxy tuft gets quads; they never read outside the texture, so no level is framed
-    # and the grass is still there in the smallest levels (0.2.9.18 blanked those).
+    # and the grass is still there in the smallest levels.
     staged = _stage(tmp_path / 'stage', tapered=False)
     rt, card, bake = _bake(tmp_path, 'rt', staged, billboard_variants=1.0)
     assert card.topology == 'quad'
@@ -388,7 +388,7 @@ def test_triangles_erase_only_what_they_read(tmp_path):
             if min(h, w) < 4:
                 continue
             # The tuft stands on the bottom edge, which the card does not read from outside:
-            # that grass stays (0.2.9.18 erased the whole outer ring of every level).
+            # that grass stays (not the whole outer ring of every level is erased).
             fp = erase(h, w)
             assert not fp[-1, 1:-1].all() and (lv[-1][~fp[-1]] >= 128).any(), (h, w)
         for p in polygons:
@@ -400,12 +400,12 @@ def test_triangles_erase_only_what_they_read(tmp_path):
 
 
 def test_card_trim_setting():
-    assert VisualSettings().card_trim == 'light'
+    assert plain().card_trim == 'light'
     assert visual.from_mapping({'card_trim': 'STRONG'}, strict=True).card_trim == 'strong'
     assert visual.from_mapping({'card_trim': 'bogus'}, strict=False).card_trim == 'light'
     with pytest.raises(ValueError, match='Card trim'):
         visual.from_mapping({'card_trim': 'bogus'}, strict=True)
-    args = visual.cli_arguments(VisualSettings(card_trim='medium'))
+    args = visual.cli_arguments(plain(card_trim='medium'))
     assert args[args.index('--card-trim') + 1] == 'medium'
     import argparse
 

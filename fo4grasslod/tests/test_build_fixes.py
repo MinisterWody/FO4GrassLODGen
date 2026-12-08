@@ -1,4 +1,4 @@
-"""Regression tests for the 0.2.9.7 fixes from the 0.2.9.6 audit (sections refer to the report)."""
+"""Regression tests: texture names, cache reading, archives, tool paths, the environment check."""
 
 import dataclasses
 import struct
@@ -18,10 +18,10 @@ from fo4grasslod.gid import discover_gid_files, gid_worldspace
 from fo4grasslod.materials import norm_asset
 from fo4grasslod.nif_proxy import parse_proxy_nif
 from fo4grasslod.pipeline import bake_runtime_textures, build_commonwealth
-from fo4grasslod.visual import VisualSettings
 from fo4grasslod.xedit_stage import CopyResult
 
 from test_pipeline_bake import MODEL, _stage, _write_gid, small_view_raster  # noqa: F401  (autouse fixture)
+from plain_look import plain
 
 GiB = 1024**3
 
@@ -57,7 +57,7 @@ def test_gid_worldspace_names():
 
 def test_only_commonwealth_cells_are_built(tmp_path):
     staged = _stage(tmp_path / 'stage')
-    cards, _ = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1)
+    cards, _ = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, quality='medium')
     gids = tmp_path / 'gids'
     (gids / 'sub').mkdir(parents=True)
     _write_gid(gids / 'Commonwealthx0000y0000.gid', MODEL, 300, seed=1)
@@ -113,7 +113,7 @@ def test_billboard_bake_keeps_in_flight_estimates_within_the_budget(tmp_path, mo
 
     monkeypatch.setattr(pipeline, '_render_tile', counted)
     info = {}
-    look = VisualSettings(billboard_variants=2.0)
+    look = plain(billboard_variants=2.0)
     cards, _ = bake_runtime_textures(
         staged,
         tmp_path / 'stage',
@@ -156,7 +156,13 @@ def test_bake_failure_leaves_one_model_out(tmp_path, monkeypatch):
     for n in (1, 2):
         failed = {}
         cards, _ = bake_runtime_textures(
-            staged, tmp_path / 'stage', tmp_path / f'rt{n}', workers=n, failed=failed, events=events.append
+            staged,
+            tmp_path / 'stage',
+            tmp_path / f'rt{n}',
+            workers=n,
+            quality='medium',
+            failed=failed,
+            events=events.append,
         )
         assert set(cards) == {MODEL}
         assert failed == {bad: 'billboard bake failed: ValueError: cannot render'}
@@ -164,7 +170,7 @@ def test_bake_failure_leaves_one_model_out(tmp_path, monkeypatch):
     # Without ``failed`` the error still propagates (direct callers, tests).
     for n in (1, 2):
         with pytest.raises(ValueError):
-            bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / f'rt3{n}', workers=n)
+            bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / f'rt3{n}', workers=n, quality='medium')
 
 
 def test_staging_leaves_out_models_it_cannot_use(tmp_path, monkeypatch):
@@ -249,7 +255,7 @@ def test_staging_leaves_out_models_it_cannot_use(tmp_path, monkeypatch):
     assert 'material not found' in staged.excluded[nomat]
     assert 'diffuse texture not found' in staged.excluded[notex]
 
-    cards, _ = bake_runtime_textures(staged, stage, tmp_path / 'rt', workers=1)
+    cards, _ = bake_runtime_textures(staged, stage, tmp_path / 'rt', workers=1, quality='medium')
     summary = build_commonwealth(gids, cards, tmp_path / 'gen', workers=1, excluded=staged.excluded)
     assert summary.instances == 100 and summary.excluded_instances == 100 and summary.skipped_instances == 0
     assert summary.excluded_models == staged.excluded
@@ -303,7 +309,7 @@ def _request(port, method, path, headers=None, body=None):
 
 
 def test_webui_answers_cannot_be_framed(tmp_path):
-    """Every answer forbids other sites to show it in a frame, and type sniffing (0.2.9.71).
+    """Every answer forbids other sites to show it in a frame, and type sniffing.
     The server sets SO_REUSEADDR as socket.create_server does: not on Windows."""
     import http.client
     import os
@@ -324,7 +330,7 @@ def test_webui_answers_cannot_be_framed(tmp_path):
 
 
 def test_game_textures_are_read_only_as_dds(tmp_path):
-    """A mod's texture goes to Pillow's DDS decoder only (0.2.9.71): another image format under
+    """A mod's texture goes to Pillow's DDS decoder only: another image format under
     a .dds name fails as unreadable instead of reaching that format's decoder."""
     from PIL import Image, UnidentifiedImageError
 
@@ -363,7 +369,8 @@ def test_webui_refuses_requests_from_other_sites(tmp_path):
 
 
 def test_ba2_records_follow_the_format(tmp_path):
-    from fo4grasslod.ba2 import ba2_hash, pack_record, read_ba2
+    from fo4grasslod.ba2 import ba2_hash, pack_record
+    from reference_ba2 import read_ba2
     from test_core import Entry, write_ba2
 
     # Published Fallout 4 hashes (ba2 crate test vectors): file stem and directory, lower case.
@@ -377,8 +384,7 @@ def test_ba2_records_follow_the_format(tmp_path):
     ba2 = tmp_path / 'x.ba2'
     write_ba2(ba2, [Entry('meshes\\a.nif', str(src))])
     assert read_ba2(ba2) == {'meshes\\a.nif': b'abc'}
-    # A packed size is a compressed entry, which the tool never writes: refused (0.2.9.71 no
-    # longer reads the archives of 0.2.9.6 and before, which wrote packedSize = size).
+    # A packed size is a compressed entry, which the tool never writes: refused.
     raw = bytearray(ba2.read_bytes())
     for packed in (3, 2):
         struct.pack_into('<I', raw, 24 + 24, packed)
@@ -392,7 +398,7 @@ def test_ba2_records_follow_the_format(tmp_path):
 
 def test_build_ba2_records_carry_hashes(tmp_path):
     staged = _stage(tmp_path / 'stage')
-    cards, _ = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1)
+    cards, _ = bake_runtime_textures(staged, tmp_path / 'stage', tmp_path / 'rt', workers=1, quality='medium')
     gids = tmp_path / 'gids'
     gids.mkdir()
     _write_gid(gids / 'Commonwealthx0003y0002.gid', MODEL, 50, seed=1)
@@ -442,8 +448,8 @@ def test_environment_check_requires_pillow_12(monkeypatch):
 
 
 def test_start_bat_installs_the_tested_versions():
-    """START.bat (0.2.9.71): the first install and the wgpu install use Documents/constraints.txt
-    (0.2.9.73: an existing environment is left as it is)."""
+    """START.bat: the first install and the wgpu install use Documents/constraints.txt
+    (an existing environment is left as it is)."""
     root = Path(__file__).resolve().parents[2]
     bat = (root / 'START.bat').read_text(encoding='ascii')
     if not (root / 'Documents' / 'constraints.txt').is_file():
@@ -492,7 +498,7 @@ def test_installed_options_can_be_removed_and_foreign_files_are_kept(tmp_path):
 
 
 def test_options_file_reaches_lodgen_in_the_ansi_code_page(tmp_path, monkeypatch):
-    """The options file is written in the ANSI code page (0.2.9.72), as xEdit reads it and passes
+    """The options file is written in the ANSI code page, as xEdit reads it and passes
     it on to LODGen; cp1250 (Polish Windows) stands in for 'mbcs' here. An ASCII path gives the
     same bytes as before."""
     from fo4grasslod import lodgen

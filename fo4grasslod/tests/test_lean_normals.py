@@ -1,4 +1,4 @@
-"""Seam-free lean normals (0.2.9.16 test switch): exact crossing under Fallout 4's G-buffer path."""
+"""Seam-free lean normals: exact crossing under Fallout 4's G-buffer path."""
 
 from __future__ import annotations
 

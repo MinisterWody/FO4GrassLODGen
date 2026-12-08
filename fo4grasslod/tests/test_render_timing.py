@@ -11,7 +11,13 @@ def test_render_tasks_report_their_parts(tmp_path):
     staged = _stage(tmp_path / 'stage')
     timings = {}
     pipeline.bake_runtime_textures(
-        staged, tmp_path / 'stage', tmp_path / 'rt', workers=2, quality='high', visual=visual.shipped(), timings=timings
+        staged,
+        tmp_path / 'stage',
+        tmp_path / 'rt',
+        workers=2,
+        quality='high',
+        visual=visual.VisualSettings(),
+        timings=timings,
     )
     n = timings['render_tasks']
     work = timings['render_work_seconds']

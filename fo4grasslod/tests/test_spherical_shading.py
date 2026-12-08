@@ -65,6 +65,6 @@ def test_v_macro_field_tracks_alpha_silhouette_shape():
     assert np.ptp(np.asarray(field.profile)) > 0.1
 
 
-def test_selected_defaults_are_v_a8_tuning_values():
-    assert DEFAULT_DETAIL_STRENGTH == 1.0
-    assert DEFAULT_LOD_GRASS_BRIGHTNESS == 110.0
+def test_the_defaults_are_the_shipped_ones():
+    assert DEFAULT_DETAIL_STRENGTH == 0.25
+    assert DEFAULT_LOD_GRASS_BRIGHTNESS == 100.0

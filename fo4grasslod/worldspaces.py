@@ -21,12 +21,8 @@ from dataclasses import dataclass, field
 
 from .grassgen import COMPRESSED, DELETED, WORLDSPACE, _header, _subrecords, plugin_slots, remap
 
-# WRLD PNAM: what a child worldspace takes from its parent
+# WRLD PNAM: what a child worldspace takes from its parent (its land: bit 0)
 USE_LAND = 0x1
-USE_LOD = 0x2
-USE_MAP = 0x4
-USE_WATER = 0x8
-USE_CLIMATE = 0x10
 
 # Names shown for the game's own worldspaces
 KNOWN_NAMES = {

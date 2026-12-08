@@ -24,7 +24,7 @@ from fo4grasslod import placements as pl
 
 pytestmark = pytest.mark.skipif(rust.load() is None, reason='the Rust library is not built here')
 H = hknp.HAVOK_TO_GAME
-STATIC = hknp.MOTION_STATIC
+STATIC = 0x7FFFFFFF  # a body's motion id when it does not move
 
 
 def _blas():
@@ -641,7 +641,7 @@ def test_lod_density_read_under_each_setting(tmp_path):
         src.mkdir(exist_ok=True)
         (src / f'Commonwealthx{cx:03d}y000.gid').write_bytes(G.encode_gid_raw(G.RawGid('x', cx, 0, groups)))
     radii = {'landscape\\grass\\g0.nif': 60.0}
-    s = th.ThinSettings.from_visual(visual.shipped())
+    s = th.ThinSettings.from_visual(visual.VisualSettings())
     outs = {}
     try:
         for mode in ('off', 'on', 'check'):
@@ -721,7 +721,7 @@ def _write_case(path, cx, cy, groups):
 
 @pytest.mark.filterwarnings('ignore::RuntimeWarning')
 def test_lod_write_is_the_python_write(tmp_path):
-    """LOD density's write in Rust (0.2.9.74) writes each file as the Python does: a block that
+    """LOD density's write in Rust writes each file as the Python does: a block that
     keeps every blade (or has none) as read, one that keeps none left out, the others with
     gid._block_header's bounds; a file kept whole as it is. What the Python would not write back
     the same way (a NaN wave period, a NaN or infinity among a rewritten block's kept blades), a
@@ -844,7 +844,7 @@ def _same_inventory(a, b):
 
 @pytest.mark.filterwarnings('ignore::RuntimeWarning')
 def test_inventory_read_is_the_python_read(tmp_path, monkeypatch):
-    """The asset staging's inventory read in Rust (0.2.9.75) adds up the same models, placements,
+    """The asset staging's inventory read in Rust adds up the same models, placements,
     densest cells and brightness histograms as the Python read, a chunk of files at a time (the
     progress called at the same files), under each setting."""
     from fo4grasslod import staging

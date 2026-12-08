@@ -137,7 +137,7 @@ function helpRender(row) {
   }
   add('p', '', h.text);
   if (h.default) add('p', 'help-default', `Default: ${h.default}.`);
-  const why = (row.classList.contains('is-off') || row.classList.contains('part-off')) && h.off && h.off[row.dataset.off];
+  const why = row.classList.contains('is-off') && h.off && h.off[row.dataset.off];
   if (why) add('p', 'help-off', `Greyed out: ${why}`);
   return true;
 }
@@ -208,14 +208,13 @@ function helpInit() {
     );
 }
 // A control greyed out or not: `reason` names the entry of its help's "off" list that says why.
-function setOff(id, off, reason, part = false) {
+function setOff(id, off, reason) {
   const el = typeof id === 'string' ? $(id) : id;
   if (!el) return;
   el.disabled = !!off;
   const row = el.closest('[data-help]');
   if (!row) return;
-  // `part`: the row keeps another control that stays usable (Billboard variants' Auto switch).
-  row.classList.toggle(part ? 'part-off' : 'is-off', !!off);
+  row.classList.toggle('is-off', !!off);
   if (off) row.dataset.off = reason || '';
   else delete row.dataset.off;
   if (help.row === row) helpRender(row);
@@ -258,7 +257,6 @@ function payload() {
     use_texconv: $('use_texconv').checked,
     quality: $('quality').value,
     adaptive_geometry: $('adaptive_geometry').checked,
-    variants_auto: $('variants_auto').checked,
     triangle_allowance: $('triangle_allowance').value,
     detail_strength: $('detail_strength').value,
     lod_grass_brightness: $('lod_grass_brightness').value,
@@ -279,8 +277,8 @@ function syncTriangleAllowance() {
 function syncAdaptiveGeometry() {
   setOff('triangle_allowance', !$('adaptive_geometry').checked, 'adaptive_off');
 }
-// Advanced visual settings: [id, default, value label]. The defaults are the shipped ones
-// (fo4grasslod/defaults.py).
+// Advanced visual settings: [id, default, value label]. The defaults are VisualSettings()'s
+// (fo4grasslod/visual.py).
 const VISUAL_FIELDS = [
   ['billboard_variants', '4', v => Number(v).toFixed(0)],
   ['tint_r', '1', v => Number(v).toFixed(2)],
@@ -354,8 +352,6 @@ function syncVisualControls() {
   setOff('smooth_distant_normals', $('normal_map').value === 'off', 'map_off');
   // (one texture for both arms at Low and Medium: nothing to sort)
   setOff('sort_blades', !['high', 'ultra'].includes($('quality').value), 'quality');
-  // Auto billboard variants: the build chooses.
-  setOff('billboard_variants', $('variants_auto').checked, 'auto', true);
   // LOD level: LOD4 takes LOD density; LOD4 and LOD8 a density for each level. LOD8's cards
   // are taken from LOD4's, so LOD8 density goes no higher than LOD4 density.
   const lod8 = getField('lod_level') === '4+8';
@@ -483,7 +479,6 @@ async function loadSettings() {
     syncShadingControls();
     for (const [k, def] of VISUAL_FIELDS) setField(k, j[k] !== undefined ? j[k] : def);
     $('build_atlas').checked = j.build_atlas !== false;
-    $('variants_auto').checked = j.variants_auto !== false;
     syncVisualControls();
     setSkipKeywords(
       Array.isArray(j.skip_generation) ? j.skip_generation : ['mud', 'debris', 'rock', 'rubble', 'phalt', 'kelp', 'trash']
@@ -500,7 +495,6 @@ async function loadSettings() {
     syncShadingControls();
     for (const [k, def] of VISUAL_FIELDS) setField(k, def);
     $('build_atlas').checked = true;
-    $('variants_auto').checked = true;
     syncVisualControls();
     setSkipKeywords(['mud', 'debris', 'rock', 'rubble', 'phalt', 'kelp', 'trash']);
   }
@@ -790,8 +784,7 @@ function addTile(e) {
   const file = String(e.file),
     had = live.byFile.get(file);
   if (had) {
-    // The same texture again: the bake wrote it again (Auto billboard variants dropped one of
-    // its variants because the finished cards needed more room). Its size, variation 1 and card
+    // The same texture again, written again by the bake: its size, variation 1 and card
     // change; its mesh event follows.
     had.rev++;
     had.w = Math.max(1, Number(e.width) || 1);
@@ -995,7 +988,7 @@ function glProgram(gl, vs, fs) {
 function viewerGl() {
   if (viewer.gl) return viewer.gl;
   // WebGL 2 where there is one: textures inside the Build atlas need not be a power of
-  // two wide (5 to 7 billboard variants), and WebGL 1 cannot mipmap those (they draw black). The
+  // two wide (their billboard variants side by side), and WebGL 1 cannot mipmap those (they draw black). The
   // shaders are GLSL ES 1.00, which WebGL 2 runs as they are.
   const canvas = $('viewerCanvas'),
     opts = { antialias: true, alpha: false, premultipliedAlpha: false },
@@ -1035,7 +1028,7 @@ function glBuffer(gl, data, target) {
   gl.bufferData(target || gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
   return b;
 }
-// A texture written again during the build (Auto billboard variants dropping a variant)
+// A texture written again during the build (the fit to the atlas dropping a variant)
 // gets a new revision, so the browser does not show the copy it has cached.
 function textureRev(file) {
   const t = live.byFile.get(String(file));
@@ -1293,7 +1286,7 @@ const lit = {
   // detail, bright, tr, tg, tb, dark, darkh, cutoff, terrain.
   opts: null,
   look: null, // the build's own (from the 'model' event)
-  texLook: false, // the build saved what the Texture look settings start from
+  texLook: false, // a build's look is loaded: the Texture look settings start from it
   looks: new Map(), // LOD texture file -> its texture made again for the Texture look shown
   lookKey: null, // the Texture look the textures are asked for (the settings, once they rest)
   lookTimer: 0,
@@ -1331,36 +1324,34 @@ function litOptsFromLook(look) {
   const l = look || {},
     num = (v, d) => (v === undefined || v === null || !isFinite(Number(v)) ? d : Number(v));
   return {
-    bake: ['lean', 'off'].includes(l.normal_bake) ? l.normal_bake : 'contour',
+    bake: ['contour', 'lean'].includes(l.normal_bake) ? l.normal_bake : 'off',
     lean: num(l.lean_angle, 24),
     up: num(l.up_blend, 0),
-    map: ['detail', 'dome', 'both'].includes(l.normal_map) ? l.normal_map : 'off',
-    strength: num(l.normal_map_strength, 100),
-    // (a build from before 0.2.9.89 made its mips the old way)
-    smooth: l.smooth_distant_normals === true ? 'on' : 'off',
+    map: ['off', 'dome', 'both'].includes(l.normal_map) ? l.normal_map : 'detail',
+    strength: num(l.normal_map_strength, 400),
+    smooth: l.smooth_distant_normals === false ? 'off' : 'on',
     backlight: num(l.backlight, 100),
     backref: l.backlight_reference === 'material' ? 'material' : 'fixed',
-    wrap: num(l.light_wrap, 0),
-    ggloss: l.game_gloss === true ? 'on' : 'off',
-    spec: num(l.lod_specular, 35),
+    wrap: num(l.light_wrap, 100),
+    ggloss: l.game_gloss === false ? 'off' : 'on',
+    spec: num(l.lod_specular, 0),
     spread: num(l.specular_spread, 0),
     sgloss: num(l.specular_gloss, 0.12),
     tilt: num(l.contour_tilt, 47.2),
-    detail: num(l.detail_strength, 1),
-    bright: num(l.brightness, 110),
+    detail: num(l.detail_strength, 0.25),
+    bright: num(l.brightness, 100),
     tr: num(l.tint && l.tint[0], 1),
     tg: num(l.tint && l.tint[1], 1),
     tb: num(l.tint && l.tint[2], 1),
-    ao: num(l.ambient_occlusion, 0),
-    dark: num(l.base_darkening, 0),
-    darkh: num(l.darkening_height, 40),
-    mid: num(l.middle_darkening, 0),
-    midw: num(l.middle_width, 30),
+    ao: num(l.ambient_occlusion, 100),
+    dark: num(l.base_darkening, 5),
+    darkh: num(l.darkening_height, 20),
+    mid: num(l.middle_darkening, 20),
+    midw: num(l.middle_width, 20),
     cutoff: num(l.alpha_cutoff, 128),
     terrain: num(l.terrain_brightness, 0),
     boost: num(l.alpha_boost, 100),
-    // (Legacy, the command line's: kept, so the preview makes its textures as the build did)
-    bref: ['source', 'legacy'].includes(l.brightness_reference) ? l.brightness_reference : 'calibrated',
+    bref: l.brightness_reference === 'source' ? 'source' : 'calibrated',
   };
 }
 const LIT_LIGHT_KEYS = ['bake', 'tilt', 'lean', 'up', 'map', 'strength', 'smooth', 'backlight', 'backref', 'wrap', 'spec', 'spread', 'sgloss', 'ggloss'];
@@ -2580,7 +2571,7 @@ function litOpen(m) {
   }
   if (look) {
     lit.look = look;
-    lit.texLook = look.detail_strength !== undefined;
+    lit.texLook = true;
   }
   litSyncControls();
 }
@@ -2757,7 +2748,7 @@ function litCopyToSettings() {
     specular_spread: o.spread,
     specular_gloss: o.sgloss,
     contour_tilt: o.tilt,
-    // (a build from before it has nothing to show them with, so they are left alone)
+    // (without the grass material's values nothing shows them, so they are left alone)
     ...(litLodSource() ? { backlight_reference: o.backref, light_wrap: o.wrap, game_gloss: o.ggloss === 'on' } : {}),
   };
   if (lit.texLook)
@@ -2769,12 +2760,13 @@ function litCopyToSettings() {
       tint_b: o.tb,
       base_darkening: o.dark,
       darkening_height: o.darkh,
-      ...(lit.look && lit.look.middle_darkening !== undefined ? { middle_darkening: o.mid, middle_width: o.midw } : {}),
+      middle_darkening: o.mid,
+      middle_width: o.midw,
       alpha_cutoff: o.cutoff,
       terrain_brightness: o.terrain,
       brightness_reference: o.bref,
-      ...(lit.look && lit.look.ambient_occlusion !== undefined ? { ambient_occlusion: o.ao } : {}),
-      ...(lit.look && lit.look.alpha_boost !== undefined ? { alpha_boost: o.boost } : {}),
+      ambient_occlusion: o.ao,
+      alpha_boost: o.boost,
     });
   for (const [id, v] of Object.entries(pairs)) setField(id, v);
   syncVisualControls();
@@ -2899,7 +2891,7 @@ function litEnterView(m) {
     const mat = d.json.material,
       tex = d.json.textures,
       size = (patch.size * 0.0142875).toFixed(1);
-    const lodCards = patch.lod_cards === undefined ? patch.placements.length : patch.lod_cards;
+    const lodCards = patch.lod_cards;
     note.textContent =
       `${patch.placements.length} placements in each patch (${size} m square), from ${patch.cell}` +
       (patch.in_square > patch.placements.length ? `, thinned from ${patch.in_square}` : '') +

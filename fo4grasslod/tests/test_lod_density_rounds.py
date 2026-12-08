@@ -15,8 +15,9 @@ import pytest
 from fo4grasslod import cardfit, pipeline, staging, thinning, visual
 from fo4grasslod.gid import read_gid
 from fo4grasslod.terrain import brightness_histogram
-from fo4grasslod.thinning import ThinSettings, eliminate, neighbour_pairs, thin_cache
+from fo4grasslod.thinning import ThinSettings, eliminate, thin_cache
 from test_live_panels import _full_build, _write_gid
+from test_lod_density import neighbour_pairs
 from test_pipeline_bake import small_view_raster  # noqa: F401  (autouse fixture)
 from test_overlapped_stages import _files, _thin_runs, _without_seconds
 
@@ -83,7 +84,7 @@ def test_the_slack_is_what_makes_a_limit_safe(monkeypatch):
 
 
 def _old_neighbour_pairs(x, y, reach, chunk):
-    """thinning.neighbour_pairs as it was up to 0.2.9.39."""
+    """Every pair closer than ``reach``, worked out in chunks of ``chunk`` cards: the reference."""
     n = len(x)
     empty = (np.empty(0, np.int32), np.empty(0, np.int32), np.empty(0, np.float64))
     if n < 2 or reach <= 0:
@@ -215,7 +216,7 @@ def test_coverage_in_stretches_is_the_coverage(monkeypatch):
     for name in ('grid', 'cell', 'u', 'v', 'corner'):
         assert np.array_equal(getattr(whole, name), getattr(pieces, name)), name
     assert (whole.x0, whole.y0, whole.rows, whole.ref) == (pieces.x0, pieces.y0, pieces.rows, pieces.ref)
-    # as it was worked out up to 0.2.9.39
+    # worked out from every card at once
     tx, ty = np.floor(x / 512.0).astype(np.int64), np.floor(y / 512.0).astype(np.int64)
     assert (whole.x0, whole.y0) == (int(tx.min()) - 1, int(ty.min()) - 1)
     assert whole.grid.shape == (int((tx - whole.x0).max()) + 2, int((ty - whole.y0).max()) + 2)
@@ -270,7 +271,7 @@ def test_inventory_from_the_raw_files_is_the_inventory(tmp_path):
     src = _cache(tmp_path / 'gids')
     brightness, densest = {}, {}
     inventory = staging.inventory_gid_models(src, brightness, densest)
-    # as it was read up to 0.2.9.39
+    # read file by file, the reference
     names, counts, hists, most, where = {}, {}, {}, {}, {}
     for p in sorted(src.iterdir()):
         in_cell = {}
@@ -291,7 +292,7 @@ def test_inventory_from_the_raw_files_is_the_inventory(tmp_path):
 
 
 def test_an_early_run_is_the_builds_when_the_placed_models_agree():
-    look = visual.shipped()
+    look = visual.VisualSettings()
     done = threading.Event()
 
     class Run(pipeline._LodRun):
@@ -322,13 +323,13 @@ def test_lod_density_from_the_generators_meshes_is_the_builds(tmp_path, monkeypa
         }
 
     early, _ = _full_build(
-        tmp_path / 'a', monkeypatch, visual=visual.shipped(), meshes_seen=every_type, placements=True
+        tmp_path / 'a', monkeypatch, visual=visual.VisualSettings(), meshes_seen=every_type, placements=True
     )
     assert early.timings['lod_density_early'] == 1.0 and len(runs) == 1
     assert r'landscape\grass\neverplaced01.nif' in runs[0]
     assert early.timings['lod_density'] > 0 and early.timings['lod_density_write'] >= 0
     assert set(early.lod_thinning['phases']) == {'read', 'choose', 'count', 'write'}
-    plain, _ = _full_build(tmp_path / 'b', monkeypatch, visual=visual.shipped(), placements=True)
+    plain, _ = _full_build(tmp_path / 'b', monkeypatch, visual=visual.VisualSettings(), placements=True)
     assert len(runs) == 2 and r'landscape\grass\neverplaced01.nif' not in runs[1]
     assert _without_seconds(early.lod_thinning) == _without_seconds(plain.lod_thinning)
     a, b = _files(tmp_path / 'a' / 'out'), _files(tmp_path / 'b' / 'out')
@@ -370,7 +371,7 @@ def test_the_plan_waits_for_the_counts_and_the_proxies_for_the_cache(tmp_path, m
     monkeypatch.setattr(pipeline, 'thin_cache', thin)
     monkeypatch.setattr(pipeline, '_write_viewer_patches', patches)
     monkeypatch.setattr(pipeline, 'build_commonwealth', proxies)
-    summary, _ = _full_build(tmp_path / 'a', monkeypatch, visual=visual.shipped())
+    summary, _ = _full_build(tmp_path / 'a', monkeypatch, visual=visual.VisualSettings())
     assert (
         order.index('counted')
         < order.index('plan')
@@ -381,7 +382,7 @@ def test_the_plan_waits_for_the_counts_and_the_proxies_for_the_cache(tmp_path, m
     monkeypatch.setattr(pipeline, 'thin_cache', real_thin)
     monkeypatch.setattr(pipeline, '_write_viewer_patches', real_patches)
     monkeypatch.setattr(pipeline, 'build_commonwealth', real_proxies)
-    plain, _ = _full_build(tmp_path / 'b', monkeypatch, visual=visual.shipped())
+    plain, _ = _full_build(tmp_path / 'b', monkeypatch, visual=visual.VisualSettings())
     assert _files(tmp_path / 'a' / 'out') == _files(tmp_path / 'b' / 'out')
     assert _without_seconds(summary.lod_thinning) == _without_seconds(plain.lod_thinning)
 
@@ -398,7 +399,7 @@ def test_an_error_while_the_cache_is_written_stops_the_build(tmp_path, monkeypat
 
     monkeypatch.setattr(pipeline, 'thin_cache', thin)
     with pytest.raises(OSError, match='disk full'):
-        _full_build(tmp_path, monkeypatch, visual=visual.shipped())
+        _full_build(tmp_path, monkeypatch, visual=visual.VisualSettings())
 
 
 def test_the_generators_meshes_start_lod_density_before_the_assets(tmp_path, monkeypatch):
@@ -494,8 +495,7 @@ def test_the_generators_meshes_start_lod_density_before_the_assets(tmp_path, mon
 
 def test_each_worldspaces_lod_density_can_start_as_soon_as_it_is_culled(tmp_path, monkeypatch):
     """With generation and culling of several worldspaces, on_culled gets each one's culled
-    cache as soon as it is final, before the next worldspace is culled (0.2.9.73 for the first:
-    it waited for every cull; 0.2.9.74 for the others: their LOD density waited for their bakes).
+    cache as soon as it is final, before the next worldspace is culled.
     on_meshes still comes once, after the culls, before the assets."""
     order = []
 

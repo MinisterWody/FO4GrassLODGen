@@ -74,7 +74,7 @@ def _quads(img: np.ndarray) -> list[np.ndarray]:
     Direct3D/DDS mip dimensions are max(1, base >> level): odd dimensions floor-divide
     (53 -> 26 -> 13 ...), so the unpaired last row/column is left out, and a dimension
     of 1 stays 1 (its texels pair only along the other axis). Order: (0,0), (0,1),
-    (1,0), (1,1), the order the per-texel loops before 0.2.9.9 summed in.
+    (1,0), (1,1).
     """
     h, w = img.shape[:2]
     nh = max(1, h // 2)
@@ -112,7 +112,7 @@ def _down2_rgba(img: np.ndarray, *, threshold: int = ALPHA_THRESHOLD, preserve: 
 
 
 # Alpha boost (Advanced > Alpha boost): after the coverage match, alpha goes through
-# 1 - (1 - a)^n with n = 1 + 3 * boost. 1 (100%) is the four-layer response used since 0.2.6;
+# 1 - (1 - a)^n with n = 1 + 3 * boost. 1 (100%) is the four-layer response;
 # 0 leaves the matched alpha as it is, so the texture covers what the render covers.
 BOOST_LAYERS = 4.0
 
@@ -134,7 +134,7 @@ def boost_alpha(alpha_u8: np.ndarray, boost: float = 1.0) -> np.ndarray:
 def resolve_fant_keep_coverage_x4(
     img: np.ndarray, width: int, height: int, *, threshold: int = ALPHA_THRESHOLD, boost: float = 1.0, matched=None
 ) -> np.ndarray:
-    """0.2.6 canonical high-resolution -> runtime diffuse resolve.
+    """Canonical high-resolution -> runtime diffuse resolve.
 
     This intentionally reproduces the selected synthetic candidate exactly:
       * FANT/area (box) downsampling
@@ -418,7 +418,8 @@ def write_dxt5_levels(
 ) -> list[float]:
     """Write a diffuse texture from a ready mip chain (BC7 with texconv, else DXT5).
 
-    ``reuse`` (a bcreuse.Reuse): blocks of the base level texconv already compressed."""
+    ``reuse``: a bcreuse.Reuse for each of the first levels, the blocks texconv already
+    compressed."""
     h, w, _ = mips[0].shape
     if _texconv.active():
         return _write_bc7_texconv(path, mips, threshold, reuse)
@@ -627,8 +628,8 @@ def write_bc5_mipped(path: str | Path, base: np.ndarray) -> None:
 def write_bc5_levels(path: str | Path, mips: list[np.ndarray], *, builtin: bool = False, reuse=None) -> None:
     """Write a legacy ATI2/BC5 texture from a ready mip chain (any number of levels).
 
-    ``builtin`` skips texconv (for tiny constant textures where it gains nothing). ``reuse`` (a
-    bcreuse.Reuse): blocks of the base level texconv already compressed."""
+    ``builtin`` skips texconv (for tiny constant textures where it gains nothing). ``reuse``: a
+    bcreuse.Reuse for each of the first levels, the blocks texconv already compressed."""
     h, w, _ = mips[0].shape
     if _texconv.active() and not builtin:
         _write_bc5_texconv(path, mips, reuse)
@@ -851,7 +852,7 @@ def _texconv_write(path, mips, fmt, reuse=None) -> None:
     if jobs is not None:
         jobs.append((fmt, path, mips))
         return
-    if reuse is not None:
+    if reuse:
         payloads = _encode_reusing(mips, fmt, reuse)
     else:
         # (its distinct blocks once, as in a batch)
@@ -863,46 +864,56 @@ def _texconv_write(path, mips, fmt, reuse=None) -> None:
 REUSE_PART = 'atlas_block_reuse'
 
 
-def _encode_reusing(mips, fmt, reuse) -> list[bytes]:
-    """texconv payloads of every level, the base level's known blocks taken from ``reuse``
-    (bcreuse) and the smaller levels' distinct blocks given once, under the Rust
+def _encode_reusing(mips, fmt, reuse: list) -> list[bytes]:
+    """texconv payloads of every level, the known blocks of the first levels taken from ``reuse``
+    (a bcreuse.Reuse each) and the other levels' distinct blocks given once, under the Rust
     code setting: 'check' compresses everything too and compares, 'on' gives texconv the strips
     and one small level as it is, 'off' everything."""
     from . import bcreuse
 
     use = rust.mode()
-    if use == 'off' or mips[0].shape[0] % 4 or mips[0].shape[1] % 4:
+    first = len(reuse)
+    if use == 'off' or any(lv.shape[0] % 4 or lv.shape[1] % 4 for lv in mips[:first]):
         return _texconv.encode_levels(mips, fmt)
     t0 = perf_counter()
-    p = bcreuse.plan(mips[0], reuse)
-    rest = bcreuse.chain(mips[1:]) if len(mips) > 1 else None
-    strips = [[p.image]] + ([[rest.image]] if rest is not None else [])
+    plans = [bcreuse.plan(lv, r) for lv, r in zip(mips, reuse)]
+    rest = bcreuse.chain(mips[first:]) if len(mips) > first else None
+    strips = [[p.image] for p in plans] + ([[rest.image]] if rest is not None else [])
     if use == 'check':
         t = perf_counter()
         out = _texconv.encode_textures([mips] + strips, fmt)
         tw = perf_counter() - t
         whole = out[0]
-        got, _confirmed = bcreuse.assemble(reuse, p, out[1][0])
-        diff = bcreuse.where_different(got, whole[0], reuse)
+        diff = ''
+        for k, (r, p) in enumerate(zip(reuse, plans)):
+            got, _confirmed = bcreuse.assemble(r, p, out[1 + k][0])
+            diff = bcreuse.where_different(got, whole[k], r)
+            if diff:
+                diff = f'level {k}: {diff}'
+                break
         if not diff and rest is not None:
-            levels, _ok = bcreuse.chain_payloads(rest, out[2][0], None)
-            bad = [k + 1 for k, (a, b) in enumerate(zip(levels, whole[1:])) if a != b]
+            levels, _ok = bcreuse.chain_payloads(rest, out[-1][0], None)
+            bad = [first + k for k, (a, b) in enumerate(zip(levels, whole[first:])) if a != b]
             diff = f'level {bad[0]} differs ({rest.reused} blocks not sent)' if bad else ''
         rust.tally(REUSE_PART, 'different' if diff else 'same', tw, perf_counter() - t0 - tw, diff)
         return whole
-    probe = [[mips[1 + rest.probe]]] if rest is not None else []
+    probe = [[mips[first + rest.probe]]] if rest is not None else []
     out = _texconv.encode_textures(probe + strips, fmt)
-    got, confirmed = bcreuse.assemble(reuse, p, out[len(probe)][0])
-    levels = []
+    got, confirmed = [], True
+    for k, (r, p) in enumerate(zip(reuse, plans)):
+        level, ok = bcreuse.assemble(r, p, out[len(probe) + k][0])
+        got.append(level)
+        confirmed = confirmed and ok
     if rest is not None:
-        levels, held = bcreuse.chain_payloads(rest, out[len(probe) + 1][0], out[0][0])
+        levels, held = bcreuse.chain_payloads(rest, out[-1][0], out[0][0])
+        got += levels
         confirmed = confirmed and held
     if not confirmed:
         # (texconv gave a reused block, or the probe level, other bytes now: compressed whole)
         rust.tally(REUSE_PART, 'python', 0.0, perf_counter() - t0, 'texconv gave a reused block other bytes')
         return _texconv.encode_levels(mips, fmt)
     rust.tally(REUSE_PART, 'used', rust_seconds=perf_counter() - t0)
-    return [got] + levels
+    return got
 
 
 def _write_bc7_texconv(path, mips, threshold, reuse=None) -> list[float]:
